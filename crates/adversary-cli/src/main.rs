@@ -16,7 +16,7 @@ use clap::{Args, Parser, Subcommand};
 #[command(
     name = "adv",
     version,
-    about = "Deterministic simulation testing for existing repositories"
+    about = "Find, reproduce, and shrink software failures with deterministic simulation testing."
 )]
 struct Cli {
     /// Runner configuration file.
