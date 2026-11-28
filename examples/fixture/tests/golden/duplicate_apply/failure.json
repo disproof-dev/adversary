@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "provenance": {
+    "engine_version": "0.1.0",
+    "target_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "target_patch_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "adapter_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "lock_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "toolchain": "synthetic-golden-fixture"
+  },
+  "master_seed": 42,
+  "run_seed": 42,
+  "config": {
+    "buggy": true
+  },
+  "actions": [
+    {
+      "kind": "propose"
+    },
+    {
+      "kind": "deliver",
+      "message": {
+        "attempt": 0,
+        "operation": 0,
+        "to": 0
+      }
+    },
+    {
+      "kind": "retry",
+      "operation": 0,
+      "to": 0
+    },
+    {
+      "kind": "deliver",
+      "message": {
+        "attempt": 1,
+        "operation": 0,
+        "to": 0
+      }
+    }
+  ],
+  "violation": {
+    "id": "at_most_once_apply",
+    "class": "duplicate_apply",
+    "message": "node 0 applied operation 0 2 times",
+    "evidence": {
+      "count": 2,
+      "node": 0,
+      "operation": 0
+    }
+  },
+  "trace_sha256": "273ac2c0de86d8958010081cc1f171c60df9573cfd5ea0de25a92862633d4ef5",
+  "trace_file": "trace.jsonl"
+}

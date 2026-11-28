@@ -1,0 +1,6 @@
+{
+  "description": "Scripted duplicate-apply failure; synthetic provenance",
+  "kind": "synthetic_golden_fixture",
+  "schema": 1,
+  "steps_executed": 4
+}

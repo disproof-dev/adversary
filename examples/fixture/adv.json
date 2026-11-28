@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "target_root": "../..",
+  "runner_manifest": "Cargo.toml",
+  "adapter_root": ".",
+  "adapter_inputs": [
+    "Cargo.toml",
+    "adv.json",
+    "src/lib.rs",
+    "src/main.rs"
+  ],
+  "lockfile": "../../Cargo.lock",
+  "artifacts_dir": "../../target/adv-fixture",
+  "target_config": {
+    "buggy": false
+  }
+}
