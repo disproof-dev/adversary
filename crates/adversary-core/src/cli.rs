@@ -5,6 +5,8 @@
 
 use std::path::PathBuf;
 
+use crate::host;
+
 use clap::{Args, Parser, Subcommand};
 
 #[derive(Debug, Parser)]
@@ -121,23 +123,15 @@ pub struct ShrinkArgs {
 pub fn run<A: crate::Adapter>() -> std::process::ExitCode {
     use std::process::ExitCode;
 
-    let args = match RunnerArgs::try_parse() {
+    let args = match RunnerArgs::try_parse_from(host::arguments()) {
         Ok(args) => args,
-        Err(error) => {
-            let code = if error.use_stderr() { 2 } else { 0 };
-
-            if error.print().is_err() {
-                return ExitCode::from(2);
-            }
-
-            return ExitCode::from(code);
-        }
+        Err(error) => return ExitCode::from(host::print_usage(&error)),
     };
 
     match execute::<A>(args) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
-            eprintln!("adv: {error}");
+            host::print_stderr(format_args!("adv: {error}\n"));
             ExitCode::from(2)
         }
     }
@@ -167,7 +161,7 @@ fn execute<A: crate::Adapter>(args: RunnerArgs) -> Result<u8, crate::AdapterErro
                 ));
             }
 
-            write_json(&serde_json::json!({
+            host::write_json(&serde_json::json!({
                 "schema": 1,
                 "command": "verify",
                 "status": "verified",
@@ -209,7 +203,7 @@ fn execute_test<A: crate::Adapter>(
         max_steps: options.steps,
     };
 
-    let started = std::time::Instant::now();
+    let started = host::Stopwatch::start();
     let campaign = crate::explore::<A>(&run_config, &config.target_config)?;
 
     if let Err(error) = ensure_provenance_unchanged(config, &before) {
@@ -300,7 +294,7 @@ fn execute_test<A: crate::Adapter>(
         "target_config": &campaign.target_config,
         "runs_started": campaign.runs_started(),
         "steps_executed": campaign.steps_executed,
-        "elapsed_seconds": started.elapsed().as_secs_f64(),
+        "elapsed_seconds": started.elapsed_seconds(),
         "runs": &campaign.runs,
         "infrastructure_failure": if outcome == crate::Outcome::InfraError {
             campaign.failing_run.as_ref()
@@ -322,7 +316,7 @@ fn execute_test<A: crate::Adapter>(
         crate::write_summary_bundle(&destination, &summary)?;
     }
 
-    write_json(&serde_json::json!({
+    host::write_json(&serde_json::json!({
         "schema": 1,
         "command": "test",
         "status": status,
@@ -380,7 +374,7 @@ fn execute_replay<A: crate::Adapter>(
         _ => 2,
     };
 
-    write_json(&serde_json::json!({
+    host::write_json(&serde_json::json!({
         "schema": 1,
         "command": "replay",
         "failure": options.failure,
@@ -397,7 +391,7 @@ fn execute_shrink<A: crate::Adapter>(
 ) -> Result<u8, crate::AdapterError> {
     let bundle = load_requested_failure(&options.failure)?;
     let before = current_provenance(config)?;
-    let started = std::time::Instant::now();
+    let started = host::Stopwatch::start();
 
     let report = crate::shrink::<A>(&bundle.failure, &before, options.attempts)?;
 
@@ -416,7 +410,7 @@ fn execute_shrink<A: crate::Adapter>(
         "attempt_budget": options.attempts,
         "attempts": report.attempts,
         "status": report.status,
-        "elapsed_seconds": started.elapsed().as_secs_f64(),
+        "elapsed_seconds": started.elapsed_seconds(),
     });
 
     crate::write_failure_bundle(
@@ -426,7 +420,7 @@ fn execute_shrink<A: crate::Adapter>(
         &summary,
     )?;
 
-    write_json(&serde_json::json!({
+    host::write_json(&serde_json::json!({
         "schema": 1,
         "command": "shrink",
         "output": destination,
@@ -450,19 +444,7 @@ fn output_directory(
         return Ok(path);
     }
 
-    std::fs::create_dir_all(&config.artifacts_dir).map_err(|error| {
-        crate::AdapterError::new(format!("cannot create artifacts directory: {error}"))
-    })?;
-
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|error| crate::AdapterError::new(error.to_string()))?
-        .as_nanos();
-
-    // Naming uses wall time; simulation state and trace hashing do not.
-    Ok(config
-        .artifacts_dir
-        .join(format!("{command}-{timestamp}-{}", std::process::id())))
+    host::artifact_directory(&config.artifacts_dir, command)
 }
 
 fn current_provenance(
@@ -477,53 +459,28 @@ fn current_provenance(
         &config.lockfile,
     )?;
 
-    match std::env::var("ADVERSARY_EXPECTED_SOURCE") {
-        Ok(encoded) => {
-            let expected: crate::Provenance = serde_json::from_str(&encoded).map_err(|error| {
-                crate::AdapterError::new(format!("invalid wrapper source snapshot: {error}"))
-            })?;
+    if let Some(encoded) = host::expected_source()? {
+        let expected: crate::Provenance = serde_json::from_str(&encoded).map_err(|error| {
+            crate::AdapterError::new(format!("invalid wrapper source snapshot: {error}"))
+        })?;
 
-            expected.validate()?;
+        expected.validate()?;
 
-            // Compare source inputs. The installed wrapper can have been
-            // compiled with a different compiler or core version.
-            // The runner records its own engine/toolchain identity.
-            if current.target_commit != expected.target_commit
-                || current.target_patch_sha256 != expected.target_patch_sha256
-                || current.adapter_sha256 != expected.adapter_sha256
-                || current.lock_sha256 != expected.lock_sha256
-            {
-                return Err(crate::AdapterError::new(
-                    "runner source inputs differ from the wrapper build snapshot",
-                ));
-            }
-        }
-
-        Err(std::env::VarError::NotPresent) => {
-            // Direct runner invocation remains supported, but has no
-            // wrapper-provided pre-build snapshot.
-        }
-
-        Err(error) => {
-            return Err(crate::AdapterError::new(format!(
-                "cannot read wrapper source snapshot: {error}"
-            )));
+        // Compare source inputs. The installed wrapper can have been
+        // compiled with a different compiler or core version.
+        // The runner records its own engine/toolchain identity.
+        if current.target_commit != expected.target_commit
+            || current.target_patch_sha256 != expected.target_patch_sha256
+            || current.adapter_sha256 != expected.adapter_sha256
+            || current.lock_sha256 != expected.lock_sha256
+        {
+            return Err(crate::AdapterError::new(
+                "runner source inputs differ from the wrapper build snapshot",
+            ));
         }
     }
 
     Ok(current)
-}
-
-fn write_json<T: serde::Serialize>(value: &T) -> Result<(), crate::AdapterError> {
-    use std::io::Write;
-
-    let stdout = std::io::stdout();
-    let mut output = stdout.lock();
-
-    serde_json::to_writer_pretty(&mut output, value)
-        .map_err(|error| crate::AdapterError::new(error.to_string()))?;
-
-    writeln!(&mut output).map_err(|error| crate::AdapterError::new(error.to_string()))
 }
 
 fn ensure_provenance_unchanged(
@@ -562,7 +519,7 @@ fn save_test_diagnostic(
 
     crate::write_summary_bundle(&destination, &summary)?;
 
-    write_json(&serde_json::json!({
+    host::write_json(&serde_json::json!({
         "schema": 1,
         "command": "test",
         "status": "inconclusive",

@@ -4,19 +4,12 @@
 //! hard links, which fail if the final filename already exists.
 //! failure.json is published last as the completion marker.
 
-use std::{
-    fs::{self, OpenOptions},
-    io::{Read, Write},
-    path::Path,
-};
-
-#[cfg(unix)]
-use std::fs::File;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{AdapterError, Failure, Trace, TraceStep, canonical_json};
+use crate::{AdapterError, Failure, Trace, TraceStep, canonical_json, host};
 
 /// Initial file-size policy, applied independently to each bundle file.
 pub const MAX_BUNDLE_FILE_BYTES: usize = 64 * 1024 * 1024;
@@ -81,15 +74,12 @@ pub fn load_failure_bundle(directory: &Path) -> Result<FailureBundle, AdapterErr
 }
 
 fn read_bounded_text(path: &Path) -> Result<String, AdapterError> {
-    let file = std::fs::File::open(path).map_err(|error| io_error("open bundle file", error))?;
-
-    // Read one byte beyond the limit so oversized input is detected
-    // without reading the entire file.
-    let mut bytes = Vec::new();
-
-    file.take(MAX_BUNDLE_FILE_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| io_error("read bundle file", error))?;
+    let bytes = host::read_bounded_file(
+        path,
+        MAX_BUNDLE_FILE_BYTES as u64,
+        "open bundle file",
+        "read bundle file",
+    )?;
 
     if bytes.len() > MAX_BUNDLE_FILE_BYTES {
         return Err(AdapterError::new(format!(
@@ -226,17 +216,17 @@ pub fn write_failure_bundle<S: Serialize>(
         }
     }
 
-    fs::create_dir(destination).map_err(|error| io_error("create bundle directory", error))?;
+    host::create_directory(destination, "create bundle directory")?;
 
-    publish_file(destination, "trace.jsonl", &trace_bytes)?;
-    publish_file(destination, "summary.json", &summary_bytes)?;
+    host::publish_file(destination, "trace.jsonl", &trace_bytes)?;
+    host::publish_file(destination, "summary.json", &summary_bytes)?;
 
     // Persist preceding directory entries before the completion marker.
-    sync_directory(destination)?;
+    host::sync_directory(destination)?;
 
-    publish_file(destination, "failure.json", &failure_bytes)?;
+    host::publish_file(destination, "failure.json", &failure_bytes)?;
 
-    sync_directory(destination)?;
+    host::sync_directory(destination)?;
 
     if let Some(parent) = destination.parent() {
         let parent = if parent.as_os_str().is_empty() {
@@ -245,7 +235,7 @@ pub fn write_failure_bundle<S: Serialize>(
             parent
         };
 
-        sync_directory(parent)?;
+        host::sync_directory(parent)?;
     }
 
     Ok(())
@@ -280,47 +270,6 @@ fn append_record(output: &mut Vec<u8>, record: &TraceRecord<'_>) -> Result<(), A
     Ok(())
 }
 
-fn publish_file(directory: &Path, filename: &str, bytes: &[u8]) -> Result<(), AdapterError> {
-    let temporary = directory.join(format!(".{filename}.tmp"));
-    let final_path = directory.join(filename);
-
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .map_err(|error| io_error("create temporary artifact", error))?;
-
-    file.write_all(bytes)
-        .map_err(|error| io_error("write artifact", error))?;
-
-    file.sync_all()
-        .map_err(|error| io_error("sync artifact", error))?;
-
-    drop(file);
-
-    // Unlike rename on some platforms, hard_link never replaces an
-    // existing destination. Both paths are on the same filesystem.
-    fs::hard_link(&temporary, &final_path).map_err(|error| io_error("publish artifact", error))?;
-
-    fs::remove_file(&temporary).map_err(|error| io_error("remove temporary artifact", error))?;
-
-    Ok(())
-}
-
-#[cfg(unix)]
-fn sync_directory(path: &Path) -> Result<(), AdapterError> {
-    File::open(path)
-        .and_then(|directory| directory.sync_all())
-        .map_err(|error| io_error("sync directory", error))
-}
-
-#[cfg(not(unix))]
-fn sync_directory(_path: &Path) -> Result<(), AdapterError> {
-    // Directory durability needs platform-specific handling.
-    // File contents are still synchronized before publication.
-    Ok(())
-}
-
 /// Saves a clean or infrastructure-error campaign summary in a new directory.
 pub fn write_summary_bundle<S: Serialize>(
     destination: &Path,
@@ -335,10 +284,10 @@ pub fn write_summary_bundle<S: Serialize>(
         ));
     }
 
-    fs::create_dir(destination).map_err(|error| io_error("create summary directory", error))?;
+    host::create_directory(destination, "create summary directory")?;
 
-    publish_file(destination, "summary.json", &bytes)?;
-    sync_directory(destination)?;
+    host::publish_file(destination, "summary.json", &bytes)?;
+    host::sync_directory(destination)?;
 
     if let Some(parent) = destination.parent() {
         let parent = if parent.as_os_str().is_empty() {
@@ -346,12 +295,8 @@ pub fn write_summary_bundle<S: Serialize>(
         } else {
             parent
         };
-        sync_directory(parent)?;
+        host::sync_directory(parent)?;
     }
 
     Ok(())
-}
-
-fn io_error(operation: &str, error: std::io::Error) -> AdapterError {
-    AdapterError::new(format!("{operation}: {error}"))
 }

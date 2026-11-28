@@ -2,15 +2,13 @@
 
 use std::{
     collections::BTreeSet,
-    fs::File,
-    io::Read,
     path::{Component, Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::AdapterError;
+use crate::{AdapterError, host};
 
 pub const CONFIG_SCHEMA: u32 = 1;
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
@@ -125,21 +123,19 @@ impl RunnerConfig {
 }
 
 pub fn load_config(path: &Path) -> Result<ResolvedConfig, AdapterError> {
-    let absolute = std::fs::canonicalize(path).map_err(|error| {
+    let absolute = host::canonicalize(path).map_err(|error| {
         AdapterError::new(format!(
             "cannot locate configuration {}: {error}",
             path.display()
         ))
     })?;
 
-    let file = File::open(&absolute)
-        .map_err(|error| AdapterError::new(format!("cannot open configuration: {error}")))?;
-
-    let mut bytes = Vec::new();
-
-    file.take(MAX_CONFIG_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| AdapterError::new(format!("cannot read configuration: {error}")))?;
+    let bytes = host::read_bounded_file(
+        &absolute,
+        MAX_CONFIG_BYTES,
+        "cannot open configuration",
+        "cannot read configuration",
+    )?;
 
     if bytes.len() as u64 > MAX_CONFIG_BYTES {
         return Err(AdapterError::new("configuration exceeds the 1 MiB limit"));
@@ -179,7 +175,7 @@ mod tests {
 
     #[test]
     fn paths_resolve_against_configuration_directory() {
-        let directory = std::env::current_dir().unwrap().join("example-target/.adv");
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("example-target/.adv");
 
         let config = example_config();
         let resolved = config.resolve_from(&directory).unwrap();

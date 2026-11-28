@@ -6,7 +6,7 @@
 use std::{error::Error, path::PathBuf};
 
 use adversary_core::{
-    Adapter, Failure, Outcome, Provenance, ReplayMode, Trace, replay, write_failure_bundle,
+    Adapter, Failure, Outcome, Provenance, ReplayMode, Trace, host, replay, write_failure_bundle,
 };
 use adversary_fixture::{Action, Fixture, MessageId};
 use serde_json::json;
@@ -93,6 +93,6 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     write_failure_bundle(&destination, &failure, &trace, &summary)?;
 
-    println!("Wrote {}", destination.display());
+    host::print_stdout(format_args!("Wrote {}\n", destination.display()));
     Ok(())
 }

@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "target_root": "..",
+  "runner_manifest": "Cargo.toml",
+  "adapter_root": ".",
+  "adapter_inputs": [
+    "Cargo.toml",
+    "adv.json",
+    "rust-toolchain.toml",
+    "src/main.rs",
+    "src/adapter.rs"
+  ],
+  "lockfile": "Cargo.lock",
+  "artifacts_dir": "artifacts",
+  "target_config": {}
+}

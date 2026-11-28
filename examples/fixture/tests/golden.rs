@@ -1,4 +1,4 @@
-use std::{fs, path::PathBuf};
+use std::path::PathBuf;
 
 use adversary_core::{Failure, Outcome, ReplayMode, load_failure_bundle, replay};
 use adversary_fixture::Fixture;
@@ -28,7 +28,7 @@ fn golden_failure_round_trips_and_replays_twice() {
     );
     assert_eq!(bundle.summary["kind"], json!("synthetic_golden_fixture"));
 
-    let original_json = fs::read_to_string(directory.join("failure.json")).unwrap();
+    let original_json = include_str!("golden/duplicate_apply/failure.json");
 
     let serialized = bundle.failure.to_json().unwrap();
     assert_eq!(serialized, original_json);
