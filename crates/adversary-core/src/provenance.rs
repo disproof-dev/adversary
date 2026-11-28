@@ -1,13 +1,11 @@
 //! Identity of the engine build and its execution inputs.
 
-use std::{
-    collections::BTreeMap,
-    path::{Component, Path},
+use std::{collections::BTreeMap, path::Path};
+
+use crate::{
+    AdapterError, Provenance, canonical::sha256_hex, canonical_json, config::adapter_input_path,
+    host,
 };
-
-use sha2::{Digest, Sha256};
-
-use crate::{AdapterError, Provenance, canonical_json, host};
 
 /// Compiler used to build adversary-core.
 ///
@@ -70,22 +68,7 @@ pub fn hash_adapter_inputs(root: &Path, inputs: &[&str]) -> Result<String, Adapt
     let mut manifest = BTreeMap::new();
 
     for &name in inputs {
-        let relative = Path::new(name);
-
-        // Require one portable spelling for each relative path.
-        if name.is_empty()
-            || name.contains('\\')
-            || name
-                .split('/')
-                .any(|part| part.is_empty() || part == "." || part == "..")
-            || relative
-                .components()
-                .any(|part| !matches!(part, Component::Normal(_)))
-        {
-            return Err(AdapterError::new(format!(
-                "invalid adapter input path: {name}"
-            )));
-        }
+        let relative = adapter_input_path(name)?;
 
         if manifest.contains_key(name) {
             return Err(AdapterError::new(format!(
@@ -181,19 +164,6 @@ fn read_input(path: &Path) -> Result<Vec<u8>, AdapterError> {
     }
 
     Ok(bytes)
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-
-    let digest = Sha256::digest(bytes);
-    let mut result = String::with_capacity(64);
-
-    for byte in digest.iter() {
-        write!(&mut result, "{byte:02x}").expect("writing to a String cannot fail");
-    }
-
-    result
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 use serde::Serialize;
-use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::AdapterError;
 
@@ -7,54 +7,20 @@ use crate::AdapterError;
 ///
 /// Array order is preserved. Adapters must not supply non-finite floats.
 pub fn canonical_json<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, AdapterError> {
-    let value =
+    let mut value =
         serde_json::to_value(value).map_err(|error| AdapterError::new(error.to_string()))?;
-
-    let mut output = Vec::new();
-    write_value(&value, &mut output).map_err(|error| AdapterError::new(error.to_string()))?;
-
-    Ok(output)
+    value.sort_all_objects();
+    serde_json::to_vec(&value).map_err(|error| AdapterError::new(error.to_string()))
 }
 
-fn write_value(value: &Value, output: &mut Vec<u8>) -> serde_json::Result<()> {
-    match value {
-        Value::Object(object) => {
-            let mut entries: Vec<_> = object.iter().collect();
-            entries.sort_by_key(|(key, _)| *key);
-
-            output.push(b'{');
-
-            for (index, (key, value)) in entries.into_iter().enumerate() {
-                if index > 0 {
-                    output.push(b',');
-                }
-
-                serde_json::to_writer(&mut *output, key)?;
-                output.push(b':');
-                write_value(value, output)?;
-            }
-
-            output.push(b'}');
-        }
-
-        Value::Array(values) => {
-            output.push(b'[');
-
-            for (index, value) in values.iter().enumerate() {
-                if index > 0 {
-                    output.push(b',');
-                }
-
-                write_value(value, output)?;
-            }
-
-            output.push(b']');
-        }
-
-        _ => serde_json::to_writer(&mut *output, value)?,
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut hex = String::with_capacity(64);
+    for byte in Sha256::digest(bytes) {
+        hex.push(char::from(HEX[usize::from(byte >> 4)]));
+        hex.push(char::from(HEX[usize::from(byte & 0x0f)]));
     }
-
-    Ok(())
+    hex
 }
 
 /// Orders actions by canonical JSON bytes and rejects ambiguous duplicates.
@@ -81,7 +47,7 @@ pub fn canonical_actions<A: Serialize>(actions: Vec<A>) -> Result<Vec<A>, Adapte
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     #[test]
     fn object_insertion_order_does_not_change_bytes() {

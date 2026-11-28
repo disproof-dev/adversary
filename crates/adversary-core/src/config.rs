@@ -69,19 +69,7 @@ impl RunnerConfig {
         let mut seen = BTreeSet::new();
 
         for name in &self.adapter_inputs {
-            if name.is_empty()
-                || name.contains('\\')
-                || name
-                    .split('/')
-                    .any(|part| part.is_empty() || part == "." || part == "..")
-                || Path::new(name)
-                    .components()
-                    .any(|part| !matches!(part, Component::Normal(_)))
-            {
-                return Err(AdapterError::new(format!(
-                    "invalid adapter input path: {name}"
-                )));
-            }
+            adapter_input_path(name)?;
 
             if !seen.insert(name) {
                 return Err(AdapterError::new(format!(
@@ -120,6 +108,22 @@ impl RunnerConfig {
             target_config: self.target_config.clone(),
         })
     }
+}
+
+/// Requires one portable spelling for each adapter input path.
+pub(crate) fn adapter_input_path(name: &str) -> Result<&Path, AdapterError> {
+    let path = Path::new(name);
+    if name.contains('\\')
+        || name.split('/').any(|part| matches!(part, "" | "." | ".."))
+        || path
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
+    {
+        return Err(AdapterError::new(format!(
+            "invalid adapter input path: {name}"
+        )));
+    }
+    Ok(path)
 }
 
 pub fn load_config(path: &Path) -> Result<ResolvedConfig, AdapterError> {

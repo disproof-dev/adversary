@@ -21,11 +21,11 @@ pub struct FailureBundle {
     pub summary: Value,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum StoredTraceRecord {
-    Initial { observation: Value },
-    Step { action: Value, observation: Value },
+enum TraceRecord<V> {
+    Initial { observation: V },
+    Step { action: V, observation: V },
 }
 
 /// Loads and validates a completed bundle without executing target code.
@@ -44,12 +44,7 @@ pub fn load_failure_bundle(directory: &Path) -> Result<FailureBundle, AdapterErr
     let trace_text = read_bounded_text(&directory.join(&failure.trace_file))?;
     let trace = parse_trace(&trace_text, failure.actions.len())?;
 
-    if trace
-        .steps
-        .iter()
-        .zip(&failure.actions)
-        .any(|(step, action)| &step.action != action)
-    {
+    if !trace_actions_match(&failure, &trace) {
         return Err(AdapterError::new(
             "saved trace actions do not match failure artifact",
         ));
@@ -99,12 +94,12 @@ fn parse_trace(input: &str, expected_steps: usize) -> Result<Trace, AdapterError
         .next()
         .ok_or_else(|| AdapterError::new("trace is empty"))?;
 
-    let first: StoredTraceRecord = serde_json::from_str(first)
+    let first: TraceRecord<Value> = serde_json::from_str(first)
         .map_err(|error| AdapterError::new(format!("invalid initial trace record: {error}")))?;
 
     let initial = match first {
-        StoredTraceRecord::Initial { observation } => observation,
-        StoredTraceRecord::Step { .. } => {
+        TraceRecord::Initial { observation } => observation,
+        TraceRecord::Step { .. } => {
             return Err(AdapterError::new(
                 "trace must begin with an initial observation",
             ));
@@ -120,11 +115,11 @@ fn parse_trace(input: &str, expected_steps: usize) -> Result<Trace, AdapterError
             ));
         }
 
-        let record: StoredTraceRecord = serde_json::from_str(line)
+        let record: TraceRecord<Value> = serde_json::from_str(line)
             .map_err(|error| AdapterError::new(format!("invalid trace record: {error}")))?;
 
         match record {
-            StoredTraceRecord::Step {
+            TraceRecord::Step {
                 action,
                 observation,
             } => {
@@ -134,7 +129,7 @@ fn parse_trace(input: &str, expected_steps: usize) -> Result<Trace, AdapterError
                 });
             }
 
-            StoredTraceRecord::Initial { .. } => {
+            TraceRecord::Initial { .. } => {
                 return Err(AdapterError::new(
                     "initial observation may appear only once",
                 ));
@@ -151,16 +146,12 @@ fn parse_trace(input: &str, expected_steps: usize) -> Result<Trace, AdapterError
     Ok(trace)
 }
 
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum TraceRecord<'a> {
-    Initial {
-        observation: &'a Value,
-    },
-    Step {
-        action: &'a Value,
-        observation: &'a Value,
-    },
+fn trace_actions_match(failure: &Failure, trace: &Trace) -> bool {
+    trace
+        .steps
+        .iter()
+        .map(|step| &step.action)
+        .eq(&failure.actions)
 }
 
 /// Writes a new bundle without overwriting any existing directory.
@@ -183,13 +174,7 @@ pub fn write_failure_bundle<S: Serialize>(
         ));
     }
 
-    if trace.steps.len() != failure.actions.len()
-        || trace
-            .steps
-            .iter()
-            .zip(&failure.actions)
-            .any(|(step, action)| &step.action != action)
-    {
+    if !trace_actions_match(failure, trace) {
         return Err(AdapterError::new(
             "trace actions do not match failure artifact",
         ));
@@ -225,20 +210,7 @@ pub fn write_failure_bundle<S: Serialize>(
     host::sync_directory(destination)?;
 
     host::publish_file(destination, "failure.json", &failure_bytes)?;
-
-    host::sync_directory(destination)?;
-
-    if let Some(parent) = destination.parent() {
-        let parent = if parent.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            parent
-        };
-
-        host::sync_directory(parent)?;
-    }
-
-    Ok(())
+    sync_bundle(destination)
 }
 
 fn trace_jsonl(trace: &Trace) -> Result<Vec<u8>, AdapterError> {
@@ -264,7 +236,7 @@ fn trace_jsonl(trace: &Trace) -> Result<Vec<u8>, AdapterError> {
     Ok(output)
 }
 
-fn append_record(output: &mut Vec<u8>, record: &TraceRecord<'_>) -> Result<(), AdapterError> {
+fn append_record(output: &mut Vec<u8>, record: &TraceRecord<&Value>) -> Result<(), AdapterError> {
     output.extend(canonical_json(record)?);
     output.push(b'\n');
     Ok(())
@@ -287,6 +259,10 @@ pub fn write_summary_bundle<S: Serialize>(
     host::create_directory(destination, "create summary directory")?;
 
     host::publish_file(destination, "summary.json", &bytes)?;
+    sync_bundle(destination)
+}
+
+fn sync_bundle(destination: &Path) -> Result<(), AdapterError> {
     host::sync_directory(destination)?;
 
     if let Some(parent) = destination.parent() {

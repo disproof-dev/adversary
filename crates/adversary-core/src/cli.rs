@@ -138,10 +138,9 @@ pub fn run<A: crate::Adapter>() -> std::process::ExitCode {
 }
 
 fn execute<A: crate::Adapter>(args: RunnerArgs) -> Result<u8, crate::AdapterError> {
+    let config = crate::load_config(&args.config)?;
     match args.command {
         RunnerCommand::Verify(options) => {
-            let config = crate::load_config(&args.config)?;
-
             let before = current_provenance(&config)?;
 
             let run_config = crate::RunConfig {
@@ -175,20 +174,9 @@ fn execute<A: crate::Adapter>(args: RunnerArgs) -> Result<u8, crate::AdapterErro
             Ok(0)
         }
 
-        RunnerCommand::Test(options) => {
-            let config = crate::load_config(&args.config)?;
-            execute_test::<A>(&config, options)
-        }
-
-        RunnerCommand::Replay(options) => {
-            let config = crate::load_config(&args.config)?;
-            execute_replay::<A>(&config, options)
-        }
-
-        RunnerCommand::Shrink(options) => {
-            let config = crate::load_config(&args.config)?;
-            execute_shrink::<A>(&config, options)
-        }
+        RunnerCommand::Test(options) => execute_test::<A>(&config, options),
+        RunnerCommand::Replay(options) => execute_replay::<A>(&config, options),
+        RunnerCommand::Shrink(options) => execute_shrink::<A>(&config, options),
     }
 }
 
