@@ -3,7 +3,9 @@
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 
 use adversary_core::{AdapterError, cli::RunnerCommand, host, load_config};
+use clap::builder::styling::{AnsiColor, Styles};
 use clap::{Arg, Args, CommandFactory, FromArgMatches, Parser, Subcommand, value_parser};
+use owo_colors::{OwoColorize, Style};
 
 const DEFAULT_CONFIG: &str = ".adv/adv.json";
 const SCAFFOLD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/scaffold.tar"));
@@ -46,16 +48,23 @@ struct InitArgs {
 }
 
 fn cli_command() -> clap::Command {
-    Cli::command().mut_subcommands(|command| match command.get_name() {
-        "init" => command.override_usage("adv init [PATH]"),
-        _ => command.arg(
-            Arg::new("runner_config")
-                .long("config")
-                .value_name("CONFIG")
-                .value_parser(value_parser!(PathBuf))
-                .help("Runner configuration file [default: .adv/adv.json]"),
-        ),
-    })
+    let styles = Styles::styled()
+        .header(AnsiColor::Cyan.on_default().bold())
+        .usage(AnsiColor::Cyan.on_default().bold())
+        .literal(AnsiColor::Cyan.on_default())
+        .placeholder(AnsiColor::Yellow.on_default());
+    Cli::command()
+        .styles(styles)
+        .mut_subcommands(|command| match command.get_name() {
+            "init" => command.override_usage("adv init [PATH]"),
+            _ => command.arg(
+                Arg::new("runner_config")
+                    .long("config")
+                    .value_name("CONFIG")
+                    .value_parser(value_parser!(PathBuf))
+                    .help("Runner configuration file [default: .adv/adv.json]"),
+            ),
+        })
 }
 
 fn main() -> ExitCode {
@@ -83,7 +92,8 @@ fn main() -> ExitCode {
     match result {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
-            host::print_stderr(format_args!("adv: {error}\n"));
+            let prefix = "adv:".style(Style::new().red().bold());
+            host::print_terminal_stderr(format_args!("{prefix} {error}\n"));
             ExitCode::from(2)
         }
     }
@@ -103,17 +113,16 @@ fn initialize(options: &InitArgs, config_before_command: bool) -> Result<u8, Ada
 
     let root = host::initialize_scaffold(&options.path, SCAFFOLD)?;
     let destination = root.join(".adv");
-    host::print_stdout(format_args!("Created {}/\n", destination.display()));
-    host::print_stdout(format_args!(
-        "Setup guide: {}\n",
-        destination.join("STARTUP.md").display()
-    ));
-    host::print_stdout(format_args!(
-        "Adapter: {}\n",
-        destination.join("src/adapter.rs").display()
-    ));
-    host::print_stdout(format_args!(
-        "After setup, run `adv verify` from {}.\n",
+    let label = Style::new().cyan().bold();
+    host::print_terminal_stdout(format_args!(
+        "{} {}/\n{} {}\n{} {}\nAfter setup, run `{}` from {}.\n",
+        "Created".style(Style::new().green().bold()),
+        destination.display(),
+        "Setup guide:".style(label),
+        destination.join("STARTUP.md").display(),
+        "Adapter:".style(label),
+        destination.join("src/adapter.rs").display(),
+        "adv verify".style(label),
         root.display()
     ));
 

@@ -43,6 +43,16 @@ pub fn print_stderr(message: fmt::Arguments<'_>) {
     eprint!("{message}");
 }
 
+#[cfg(feature = "cli-host")]
+pub fn print_terminal_stdout(message: fmt::Arguments<'_>) {
+    anstream::print!("{message}");
+}
+
+#[cfg(feature = "cli-host")]
+pub fn print_terminal_stderr(message: fmt::Arguments<'_>) {
+    anstream::eprint!("{message}");
+}
+
 pub fn write_stderr(bytes: &[u8]) -> Result<(), AdapterError> {
     io::stderr()
         .write_all(bytes)

@@ -5,9 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 
 [features]
-cli-host = ["dep:atomicwrites", "dep:rustix", "dep:tar"]
+cli-host = ["dep:anstream", "dep:atomicwrites", "dep:rustix", "dep:tar"]
 
 [dependencies]
+anstream = { version = "1", optional = true }
 clap = { version = "=4.6.10", features = ["derive"] }
 # Force rand_chacha's software backend even if a runner enables its std feature.
 ppv-lite86 = { version = "=0.2.21", default-features = false, features = ["no_simd"] }
