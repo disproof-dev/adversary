@@ -1,0 +1,81 @@
+# Adversary delivery tracker
+
+**First milestone:** run a chosen subset of checks on a named Rust adapter from bare `adv`, copy the equivalent CLI command, and reproduce the same trace and violation from its saved failure. [Product spec](adv-spec.md)
+
+Use `[ ]` for open work and `[x]` for a completed acceptance check. Add an indented progress note when starting or blocking an item. Include the owner if known, what is left, and the evidence needed to unblock it. On completion, link the change or test and record the verification result. Group order gives the delivery sequence. The Studio legacy reader can start from today's bundles.
+
+## Existing baseline
+
+Checked items here identify implementations and tests present in the tree. They are separate from a fresh test run.
+
+- [x] Rust adapter API, bounded seeded exploration, deterministic verification and canonical traces. [Engine](crates/adversary-core/src/engine.rs) · [Engine tests](crates/adversary-core/tests/engine.rs)
+- [x] Strict replay, deletion-based shrinking and v1 bundles with trace validation. [Replay](crates/adversary-core/src/replay.rs) · [Shrinker](crates/adversary-core/src/shrink.rs) · [Golden fixture](examples/fixture/tests/golden.rs)
+- [x] Default runner scaffold, offline locked wrapper build, clean-checkout provenance and host watchdog. [Wrapper](crates/adversary-cli/src/main.rs) · [Scaffold tests](crates/adversary-cli/tests/init.rs) · [Watchdog](crates/adversary-core/src/host/watchdog.rs)
+
+## 1. Host SDK, discovery and scaffold
+
+Start here. Work primarily in `crates/adversary-cli` and its templates. Spec §§2–6.
+
+- [ ] Extract project discovery, typed command requests, validation and execution from the global CLI. Direct invocation still returns the existing JSON and exit codes. Cargo-specific build and launch stay behind the host boundary.
+- [ ] Resolve default, named and explicit config paths into a runner reference. Cover a malformed sibling, missing config, reserved names, traversal and conflicting flags. Preserve both existing placements of `--config`.
+- [ ] Implement atomic `adv adapter add NAME` with independent manifest/lockfile setup, shared vendor/toolchain paths and correct per-runner artifacts. Verify from a target path containing spaces and repeat the command against an existing runner.
+- [ ] Generate the property catalog and update the guide/report handoff. Validate IDs, assumptions, source references and config versions. Verify that all new behavior-affecting sources and shared engine inputs are in the generated input list.
+- [ ] Implement the runner capability description and legacy fallback. Revalidate when runner identity changes. A malformed description or failed build surfaces its actual error.
+
+## 2. Check selection and replay compatibility
+
+Use the SDK runner reference from §1. Put simulation behavior in `adversary-core`. Spec §§5–8.
+
+- [ ] Expose one ordered registry for implemented check IDs and dispatch. Resolve all/selected once. Reject unknown, duplicate and empty explicit selections. Legacy adapters offer opaque All.
+- [ ] Carry resolved scope through initialization, every step, determinism verification, both confirmation replays and shrink candidates. A first unselected failing check must allow a later selected failure to be reported.
+- [ ] Read failure schema 1 and schema 2 before enabling v2 writes. Record the resolved scope in new failures. Replay and shrink inherit it from the input. Cover zero-action failures and a missing historical check.
+- [ ] Connect repeatable `--property` and `--adapter` to verify/test and runner selection to replay/shrink. Reject scope overrides for recorded failures. Compare two named runners with overlapping property IDs.
+- [ ] Run the fixture through selection → confirmed failure → strict replay → existing shrink → strict replay of reduced failure. Record the selected IDs and results. Retain the v1 golden compatibility check.
+
+## 3. Integrated CLI and terminal UI
+
+Depends on shared requests and check selection. Spec §4.
+
+- [ ] Route on explicitly supplied arguments and host terminal/CI state. Cover bare adv, bare operational commands, direct calls with flags or positional paths, help/version, redirected I/O and forced noninteractive execution.
+- [ ] Implement runner/check/failure pickers, options and review. Reset selection on runner change, preserve valid inputs on Back, and make recorded inputs read-only for replay/shrink. Exercise first-run, empty-list and malformed-input states.
+- [ ] Implement Run and Copy CLI command from the same validated request. Round-trip paths containing spaces, the maximum u64 seed, multiple properties and default values. Verify terminal cancellation restores the terminal and stops the child process tree.
+- [ ] Demonstrate the first milestone from a terminal and a separate noninteractive process. Compare semantic request, scope, trace hash and violation. Record both command outcomes.
+
+## 4. Run artifacts and workload evidence
+
+Depends on command/result types and v1/v2 readers. Spec §§6–8.
+
+- [ ] Implement the completion record, command-specific payload rules and source links. Persist verify/replay reports while preserving direct CLI stdout. Match status and exit code for clean, confirmed, inconclusive, infrastructure and nondeterministic outcomes.
+- [ ] Stage, sync and publish each bundle once. Exercise concurrent writers, an existing explicit output, cancellation, storage failure and stale staging directories. Return the published path only after completion.
+- [ ] Add optional workload counters from original test executions. Check totals, unclassified actions and per-scenario run denominators. Demonstrate that recording changes neither action order nor trace hash.
+- [ ] Validate initial and step records, canonical hashes, u64 precision, size limits and selection consistency across files. Exercise corrupt, partial, oversized, legacy and unknown-version inputs with the shared readers.
+
+## 5. Studio
+
+Start discovery with legacy fixtures. New result views depend on §4. Spec §10.
+
+- [ ] Add `adv studio`, local server, embedded UI and explicit CI artifact import. Browse artifacts without a target checkout, build or provider login. Check overlapping roots, path escape and malformed sibling bundles.
+- [ ] Build the filtered run list, summary/diagnostic views, step timeline, state diff and optional display hints. Exercise initial-state violations, unknown dynamic fields, stale pointers and missing metrics.
+- [ ] Add source/reduced comparison, session links and read-only replay command copying. Handle missing or ambiguous sources, conflicting UUIDs, synthetic fixtures and unsupported schemas. Confirm refresh discovers completed publications and skips staging.
+
+## 6. Portable agent workflow and optional harness
+
+The guide can ship with the scaffold. Session linking and recovery depend on §4. Spec §§1 and 9.
+
+- [ ] Package the portable skill around the canonical guide. Exercise a guide-only workflow from a property brief through implementation, clean checkpoint, verification and bounded exploration. Record unsupported properties and inconclusive outcomes accurately.
+- [ ] Validate session budgets and persist round state, pending ID and completion links. Test interrupted execution on both sides of bundle publication, resume with unchanged scope and deadline, single-writer ownership and user cancellation.
+- [ ] Add the optional Pi integration and `adv agent` entry point. Load project context, runner and properties. Exercise supported login/API-key setup, unavailable integration and headless auth errors with credentials kept outside project artifacts.
+- [ ] Compare a first-party and external agent run at identical deterministic inputs. Open their artifacts in Studio. Confirm that both respect scope and report the observed outcome and budget.
+
+## 7. Release verification
+
+- [ ] Run workspace formatting and locked tests on the pinned toolchain. Exercise the installed wrapper against a freshly initialized target, a named runner and an older runner. Record actual commands, exit codes and compatibility results.
+- [ ] Exercise the operational cases from spec §11, including build/provenance drift, missing dependencies, timeout, duplicate/no legal actions, initialization error and unwritable output. Verify exact classification and artifact availability.
+- [ ] Verify the core and generated runner build offline with prepared locked dependencies, independently of Studio and the optional AI integration.
+
+## Deferred decisions
+
+Keep today's seeded exploration, confirmation and deletion-based shrinker throughout these milestones. Track future work separately from release completion.
+
+- [ ] Future language adapters. Specify and version the engine-to-adapter request/response protocol, fallible process boundary, runtime provenance and cross-language integer encoding. Compare a reference adapter with the Rust fixture before adding further languages. The runner description query serves the host CLI and has a separate purpose.
+- [ ] Future optimization. Evaluate new shrinking or automated workload feedback algorithms after the current workflow produces evidence for a concrete change.
