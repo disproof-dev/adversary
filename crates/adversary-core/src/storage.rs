@@ -4,19 +4,12 @@
 //! hard links, which fail if the final filename already exists.
 //! failure.json is published last as the completion marker.
 
-use std::{
-    fs::{self, OpenOptions},
-    io::{Read, Write},
-    path::Path,
-};
-
-#[cfg(unix)]
-use std::fs::File;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{AdapterError, Failure, Trace, TraceStep, canonical_json};
+use crate::{AdapterError, Failure, Trace, TraceStep, canonical_json, host};
 
 /// Initial file-size policy, applied independently to each bundle file.
 pub const MAX_BUNDLE_FILE_BYTES: usize = 64 * 1024 * 1024;
@@ -28,11 +21,11 @@ pub struct FailureBundle {
     pub summary: Value,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum StoredTraceRecord {
-    Initial { observation: Value },
-    Step { action: Value, observation: Value },
+enum TraceRecord<V> {
+    Initial { observation: V },
+    Step { action: V, observation: V },
 }
 
 /// Loads and validates a completed bundle without executing target code.
@@ -51,12 +44,7 @@ pub fn load_failure_bundle(directory: &Path) -> Result<FailureBundle, AdapterErr
     let trace_text = read_bounded_text(&directory.join(&failure.trace_file))?;
     let trace = parse_trace(&trace_text, failure.actions.len())?;
 
-    if trace
-        .steps
-        .iter()
-        .zip(&failure.actions)
-        .any(|(step, action)| &step.action != action)
-    {
+    if !trace_actions_match(&failure, &trace) {
         return Err(AdapterError::new(
             "saved trace actions do not match failure artifact",
         ));
@@ -81,15 +69,12 @@ pub fn load_failure_bundle(directory: &Path) -> Result<FailureBundle, AdapterErr
 }
 
 fn read_bounded_text(path: &Path) -> Result<String, AdapterError> {
-    let file = std::fs::File::open(path).map_err(|error| io_error("open bundle file", error))?;
-
-    // Read one byte beyond the limit so oversized input is detected
-    // without reading the entire file.
-    let mut bytes = Vec::new();
-
-    file.take(MAX_BUNDLE_FILE_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| io_error("read bundle file", error))?;
+    let bytes = host::read_bounded_file(
+        path,
+        MAX_BUNDLE_FILE_BYTES as u64,
+        "open bundle file",
+        "read bundle file",
+    )?;
 
     if bytes.len() > MAX_BUNDLE_FILE_BYTES {
         return Err(AdapterError::new(format!(
@@ -109,12 +94,12 @@ fn parse_trace(input: &str, expected_steps: usize) -> Result<Trace, AdapterError
         .next()
         .ok_or_else(|| AdapterError::new("trace is empty"))?;
 
-    let first: StoredTraceRecord = serde_json::from_str(first)
+    let first: TraceRecord<Value> = serde_json::from_str(first)
         .map_err(|error| AdapterError::new(format!("invalid initial trace record: {error}")))?;
 
     let initial = match first {
-        StoredTraceRecord::Initial { observation } => observation,
-        StoredTraceRecord::Step { .. } => {
+        TraceRecord::Initial { observation } => observation,
+        TraceRecord::Step { .. } => {
             return Err(AdapterError::new(
                 "trace must begin with an initial observation",
             ));
@@ -130,11 +115,11 @@ fn parse_trace(input: &str, expected_steps: usize) -> Result<Trace, AdapterError
             ));
         }
 
-        let record: StoredTraceRecord = serde_json::from_str(line)
+        let record: TraceRecord<Value> = serde_json::from_str(line)
             .map_err(|error| AdapterError::new(format!("invalid trace record: {error}")))?;
 
         match record {
-            StoredTraceRecord::Step {
+            TraceRecord::Step {
                 action,
                 observation,
             } => {
@@ -144,7 +129,7 @@ fn parse_trace(input: &str, expected_steps: usize) -> Result<Trace, AdapterError
                 });
             }
 
-            StoredTraceRecord::Initial { .. } => {
+            TraceRecord::Initial { .. } => {
                 return Err(AdapterError::new(
                     "initial observation may appear only once",
                 ));
@@ -161,16 +146,12 @@ fn parse_trace(input: &str, expected_steps: usize) -> Result<Trace, AdapterError
     Ok(trace)
 }
 
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum TraceRecord<'a> {
-    Initial {
-        observation: &'a Value,
-    },
-    Step {
-        action: &'a Value,
-        observation: &'a Value,
-    },
+fn trace_actions_match(failure: &Failure, trace: &Trace) -> bool {
+    trace
+        .steps
+        .iter()
+        .map(|step| &step.action)
+        .eq(&failure.actions)
 }
 
 /// Writes a new bundle without overwriting any existing directory.
@@ -193,13 +174,7 @@ pub fn write_failure_bundle<S: Serialize>(
         ));
     }
 
-    if trace.steps.len() != failure.actions.len()
-        || trace
-            .steps
-            .iter()
-            .zip(&failure.actions)
-            .any(|(step, action)| &step.action != action)
-    {
+    if !trace_actions_match(failure, trace) {
         return Err(AdapterError::new(
             "trace actions do not match failure artifact",
         ));
@@ -226,29 +201,16 @@ pub fn write_failure_bundle<S: Serialize>(
         }
     }
 
-    fs::create_dir(destination).map_err(|error| io_error("create bundle directory", error))?;
+    host::create_directory(destination, "create bundle directory")?;
 
-    publish_file(destination, "trace.jsonl", &trace_bytes)?;
-    publish_file(destination, "summary.json", &summary_bytes)?;
+    host::publish_file(destination, "trace.jsonl", &trace_bytes)?;
+    host::publish_file(destination, "summary.json", &summary_bytes)?;
 
     // Persist preceding directory entries before the completion marker.
-    sync_directory(destination)?;
+    host::sync_directory(destination)?;
 
-    publish_file(destination, "failure.json", &failure_bytes)?;
-
-    sync_directory(destination)?;
-
-    if let Some(parent) = destination.parent() {
-        let parent = if parent.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            parent
-        };
-
-        sync_directory(parent)?;
-    }
-
-    Ok(())
+    host::publish_file(destination, "failure.json", &failure_bytes)?;
+    sync_bundle(destination)
 }
 
 fn trace_jsonl(trace: &Trace) -> Result<Vec<u8>, AdapterError> {
@@ -274,50 +236,9 @@ fn trace_jsonl(trace: &Trace) -> Result<Vec<u8>, AdapterError> {
     Ok(output)
 }
 
-fn append_record(output: &mut Vec<u8>, record: &TraceRecord<'_>) -> Result<(), AdapterError> {
+fn append_record(output: &mut Vec<u8>, record: &TraceRecord<&Value>) -> Result<(), AdapterError> {
     output.extend(canonical_json(record)?);
     output.push(b'\n');
-    Ok(())
-}
-
-fn publish_file(directory: &Path, filename: &str, bytes: &[u8]) -> Result<(), AdapterError> {
-    let temporary = directory.join(format!(".{filename}.tmp"));
-    let final_path = directory.join(filename);
-
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .map_err(|error| io_error("create temporary artifact", error))?;
-
-    file.write_all(bytes)
-        .map_err(|error| io_error("write artifact", error))?;
-
-    file.sync_all()
-        .map_err(|error| io_error("sync artifact", error))?;
-
-    drop(file);
-
-    // Unlike rename on some platforms, hard_link never replaces an
-    // existing destination. Both paths are on the same filesystem.
-    fs::hard_link(&temporary, &final_path).map_err(|error| io_error("publish artifact", error))?;
-
-    fs::remove_file(&temporary).map_err(|error| io_error("remove temporary artifact", error))?;
-
-    Ok(())
-}
-
-#[cfg(unix)]
-fn sync_directory(path: &Path) -> Result<(), AdapterError> {
-    File::open(path)
-        .and_then(|directory| directory.sync_all())
-        .map_err(|error| io_error("sync directory", error))
-}
-
-#[cfg(not(unix))]
-fn sync_directory(_path: &Path) -> Result<(), AdapterError> {
-    // Directory durability needs platform-specific handling.
-    // File contents are still synchronized before publication.
     Ok(())
 }
 
@@ -335,10 +256,14 @@ pub fn write_summary_bundle<S: Serialize>(
         ));
     }
 
-    fs::create_dir(destination).map_err(|error| io_error("create summary directory", error))?;
+    host::create_directory(destination, "create summary directory")?;
 
-    publish_file(destination, "summary.json", &bytes)?;
-    sync_directory(destination)?;
+    host::publish_file(destination, "summary.json", &bytes)?;
+    sync_bundle(destination)
+}
+
+fn sync_bundle(destination: &Path) -> Result<(), AdapterError> {
+    host::sync_directory(destination)?;
 
     if let Some(parent) = destination.parent() {
         let parent = if parent.as_os_str().is_empty() {
@@ -346,12 +271,8 @@ pub fn write_summary_bundle<S: Serialize>(
         } else {
             parent
         };
-        sync_directory(parent)?;
+        host::sync_directory(parent)?;
     }
 
     Ok(())
-}
-
-fn io_error(operation: &str, error: std::io::Error) -> AdapterError {
-    AdapterError::new(format!("{operation}: {error}"))
 }

@@ -496,13 +496,13 @@ mod tests {
                 .sum::<u64>()
         );
 
-        eprintln!(
-            "bug found: seed={}, runs={}, total_steps={}, failing_steps={}",
+        adversary_core::host::print_stderr(format_args!(
+            "bug found: seed={}, runs={}, total_steps={}, failing_steps={}\n",
             failure.run_seed,
             campaign.runs_started(),
             campaign.steps_executed,
             failure.steps_executed(),
-        );
+        ));
     }
 
     #[test]
@@ -981,10 +981,9 @@ mod tests {
 
     #[test]
     fn bundle_writer_preserves_existing_artifacts() {
-        use std::{
-            fs,
-            time::{SystemTime, UNIX_EPOCH},
-        };
+        use std::fs;
+
+        use adversary_core::host::TemporaryDirectory;
 
         let original = noisy_failure();
 
@@ -997,17 +996,8 @@ mod tests {
 
         assert_eq!(replay.outcome, adversary_core::Outcome::Violation);
 
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-
-        // Wall time only names the temporary directory. It does not enter
-        // the simulation, observation, or trace hash.
-        let directory = std::env::temp_dir().join(format!(
-            "adversary-bundle-test-{}-{nonce}",
-            std::process::id()
-        ));
+        let scratch = TemporaryDirectory::new("adversary-bundle-test").unwrap();
+        let directory = scratch.path().join("bundle");
 
         let summary = json!({
             "schema": 1,
@@ -1056,8 +1046,6 @@ mod tests {
         );
 
         assert_eq!(fs::read(&failure_path).unwrap(), before);
-
-        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

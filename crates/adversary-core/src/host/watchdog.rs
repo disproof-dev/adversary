@@ -4,9 +4,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use adversary_core::AdapterError;
+use crate::AdapterError;
 
-pub fn limit(name: &str, default: u64) -> Result<Duration, AdapterError> {
+pub(super) fn limit(name: &str, default: u64) -> Result<Duration, AdapterError> {
     let seconds = match std::env::var(name) {
         Ok(value) => value
             .parse::<u64>()
@@ -21,7 +21,7 @@ pub fn limit(name: &str, default: u64) -> Result<Duration, AdapterError> {
     Ok(Duration::from_secs(seconds))
 }
 
-pub fn spawn(command: &mut Command) -> Result<Child, AdapterError> {
+pub(super) fn spawn(command: &mut Command) -> Result<Child, AdapterError> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -34,37 +34,15 @@ pub fn spawn(command: &mut Command) -> Result<Child, AdapterError> {
 
 /// Spool Cargo output to files so pipe buffers or inherited pipe handles cannot
 /// block the watchdog. The temporary directory is removed on every return path.
-pub fn output(
+pub(super) fn output(
     command: &mut Command,
     limit: Duration,
 ) -> Result<std::process::Output, AdapterError> {
-    use std::{
-        fs,
-        process::Stdio,
-        sync::atomic::{AtomicU64, Ordering},
-    };
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    struct Scratch(std::path::PathBuf);
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use std::{fs, process::Stdio};
     let convert = |error: std::io::Error| AdapterError::new(error.to_string());
-    let scratch = loop {
-        let path = std::env::temp_dir().join(format!(
-            "adv-build-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        match fs::create_dir(&path) {
-            Ok(()) => break Scratch(path),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(convert(error)),
-        }
-    };
-    let stdout = scratch.0.join("stdout");
-    let stderr = scratch.0.join("stderr");
+    let scratch = super::TemporaryDirectory::new("adv-build").map_err(convert)?;
+    let stdout = scratch.path().join("stdout");
+    let stderr = scratch.path().join("stderr");
     command.stdout(Stdio::from(fs::File::create(&stdout).map_err(convert)?));
     command.stderr(Stdio::from(fs::File::create(&stderr).map_err(convert)?));
     let mut child = spawn(command)?;
@@ -96,7 +74,11 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
-pub fn wait(child: &mut Child, limit: Duration, label: &str) -> Result<ExitStatus, AdapterError> {
+pub(super) fn wait(
+    child: &mut Child,
+    limit: Duration,
+    label: &str,
+) -> Result<ExitStatus, AdapterError> {
     let start = Instant::now();
     loop {
         match child.try_wait() {

@@ -6,6 +6,7 @@ pub mod canonical;
 pub mod cli;
 pub mod config;
 pub mod engine;
+pub mod host;
 pub mod provenance;
 pub mod replay;
 pub mod rng;

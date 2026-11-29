@@ -4,11 +4,25 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+cli-host = ["dep:anstream", "dep:atomicwrites", "dep:rustix", "dep:tar"]
+
 [dependencies]
+anstream = { version = "1", optional = true }
 clap = { version = "=4.6.10", features = ["derive"] }
-rand_chacha = "=0.10.0"
+# Force rand_chacha's software backend even if a runner enables its std feature.
+ppv-lite86 = { version = "=0.2.21", default-features = false, features = ["no_simd"] }
+rand_chacha = { version = "=0.10.0", default-features = false }
 rand_core = "=0.10.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-sha2 = "0.11.2"
+# Use a backend selected at build time so hashing never probes the host CPU.
+sha2 = { version = "=0.10.9", default-features = false, features = ["force-soft"] }
+tar = { version = "0.4", default-features = false, optional = true }
 thiserror = "2.0.21"
+
+[target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))'.dependencies]
+rustix = { version = "1.1", features = ["fs"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+atomicwrites = { version = "0.4.4", optional = true }

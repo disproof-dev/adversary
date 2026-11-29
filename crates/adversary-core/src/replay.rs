@@ -1,6 +1,7 @@
 //! Replay exact recorded actions without random selection.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::{
     Adapter, AdapterError, Failure, Outcome, Provenance, Trace, Violation, canonical_actions,
@@ -48,57 +49,97 @@ pub fn replay<A: Adapter>(
 
     let mut adapter = A::new(failure.run_seed, &failure.config)?;
 
+    let (trace, stop) = execute_recorded(&mut adapter, &failure.actions, "replay")?;
     let mut report = ReplayReport {
         outcome: Outcome::InvalidReplay,
         reason: String::new(),
         identity_changes,
-        trace: Trace::new(adapter.observe()),
+        trace,
         violation: None,
     };
 
-    if let Err(violation) = adapter.check() {
-        report.violation = Some(violation);
-        return finish(report, failure, changed_target);
-    }
-
-    for (index, recorded) in failure.actions.iter().enumerate() {
-        let action: A::Action = match serde_json::from_value(recorded.clone()) {
-            Ok(action) => action,
-            Err(error) => {
-                report.reason = format!("action {index} cannot be decoded: {error}");
-                return Ok(report);
-            }
-        };
-
-        // Reject ignored fields or other decoding changes to the action.
-        if canonical_json(&action)? != canonical_json(recorded)? {
-            report.reason = format!("action {index} changes when decoded");
+    match stop {
+        RecordedStop::Complete => {}
+        RecordedStop::Violation(violation) => report.violation = Some(violation),
+        RecordedStop::Rejected(action) => {
+            let index = report.trace.steps.len();
+            report.reason = match action {
+                ActionRejection::Decode(error) => {
+                    format!("action {index} cannot be decoded: {error}")
+                }
+                ActionRejection::Changed => format!("action {index} changes when decoded"),
+                ActionRejection::Disabled => format!("action {index} is not enabled"),
+            };
             return Ok(report);
-        }
-
-        let enabled = adapter.enabled();
-
-        if enabled.len() > MAX_ENABLED_ACTIONS {
-            return Err(AdapterError::new("replay enabled action limit exceeded"));
-        }
-
-        let legal = canonical_actions(enabled)?;
-
-        if !legal.contains(&action) {
-            report.reason = format!("action {index} is not enabled");
-            return Ok(report);
-        }
-
-        adapter.step(&action)?;
-        report.trace.push(&action, adapter.observe())?;
-
-        if let Err(violation) = adapter.check() {
-            report.violation = Some(violation);
-            return finish(report, failure, changed_target);
         }
     }
 
     finish(report, failure, changed_target)
+}
+
+pub(crate) enum ActionRejection {
+    Decode(serde_json::Error),
+    Changed,
+    Disabled,
+}
+
+pub(crate) enum RecordedStop {
+    Complete,
+    Violation(Violation),
+    Rejected(ActionRejection),
+}
+
+/// Executes the recorded prefix up to its first violation or rejected action.
+pub(crate) fn execute_recorded<'a, A: Adapter>(
+    adapter: &mut A,
+    actions: impl IntoIterator<Item = &'a Value>,
+    operation: &str,
+) -> Result<(Trace, RecordedStop), AdapterError> {
+    let mut trace = Trace::new(adapter.observe());
+    if let Err(violation) = adapter.check() {
+        return Ok((trace, RecordedStop::Violation(violation)));
+    }
+
+    for recorded in actions {
+        let action: A::Action = match serde_json::from_value(recorded.clone()) {
+            Ok(action) => action,
+            Err(error) => {
+                return Ok((
+                    trace,
+                    RecordedStop::Rejected(ActionRejection::Decode(error)),
+                ));
+            }
+        };
+
+        // Round-tripping rejects ignored fields and other changes during decoding.
+        if canonical_json(&action)? != canonical_json(recorded)? {
+            return Ok((trace, RecordedStop::Rejected(ActionRejection::Changed)));
+        }
+        if !recorded_legal_actions(adapter, operation)?.contains(&action) {
+            return Ok((trace, RecordedStop::Rejected(ActionRejection::Disabled)));
+        }
+
+        adapter.step(&action)?;
+        trace.push(&action, adapter.observe())?;
+        if let Err(violation) = adapter.check() {
+            return Ok((trace, RecordedStop::Violation(violation)));
+        }
+    }
+
+    Ok((trace, RecordedStop::Complete))
+}
+
+pub(crate) fn recorded_legal_actions<A: Adapter>(
+    adapter: &A,
+    operation: &str,
+) -> Result<Vec<A::Action>, AdapterError> {
+    let enabled = adapter.enabled();
+    if enabled.len() > MAX_ENABLED_ACTIONS {
+        return Err(AdapterError::new(format!(
+            "{operation} enabled action limit exceeded"
+        )));
+    }
+    canonical_actions(enabled)
 }
 
 fn finish(

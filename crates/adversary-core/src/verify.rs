@@ -5,8 +5,9 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::{
-    Adapter, AdapterError, Outcome, RunConfig, RunReport, Trace, canonical_actions, canonical_json,
-    engine::{MAX_CAMPAIGN_RUNS, MAX_CAMPAIGN_STEPS, MAX_ENABLED_ACTIONS, MAX_STEPS_PER_RUN},
+    Adapter, AdapterError, Outcome, RunConfig, RunReport,
+    engine::{MAX_CAMPAIGN_RUNS, MAX_CAMPAIGN_STEPS, MAX_STEPS_PER_RUN},
+    replay::{ActionRejection, RecordedStop, execute_recorded, recorded_legal_actions},
     rng::run_seed,
     run_once,
 };
@@ -119,73 +120,39 @@ fn replay_run<A: Adapter>(
     let seed = expected.run_seed;
     let mut adapter = A::new(seed, target_config)?;
 
-    let mut report = RunReport {
-        run_seed: seed,
-        outcome: Outcome::Pass,
-        trace: Trace::new(adapter.observe()),
-        violation: None,
-        error: None,
-    };
+    let actions = expected.trace.steps.iter().map(|step| &step.action);
+    let (trace, stop) = execute_recorded(&mut adapter, actions, "verification")?;
 
-    if let Err(violation) = adapter.check() {
-        report.outcome = Outcome::Violation;
-        report.violation = Some(violation);
-        return Ok(report);
-    }
-
-    for step in &expected.trace.steps {
-        let action: A::Action = serde_json::from_value(step.action.clone())
-            .map_err(|error| mismatch(seed, format!("recorded action cannot decode: {error}")))?;
-
-        if canonical_json(&action)? != canonical_json(&step.action)? {
-            return Err(mismatch(seed, "recorded action changes when decoded"));
+    let (outcome, violation) = match stop {
+        RecordedStop::Violation(violation) => (Outcome::Violation, Some(violation)),
+        RecordedStop::Rejected(action) => {
+            let message = match action {
+                ActionRejection::Decode(error) => format!("recorded action cannot decode: {error}"),
+                ActionRejection::Changed => "recorded action changes when decoded".into(),
+                ActionRejection::Disabled => "recorded action is not enabled during replay".into(),
+            };
+            return Err(mismatch(seed, message));
         }
-
-        let enabled = adapter.enabled();
-
-        if enabled.len() > MAX_ENABLED_ACTIONS {
-            return Err(AdapterError::new("verification enabled action limit exceeded").into());
+        // Reaching the step budget is Pass, even if actions are also exhausted.
+        RecordedStop::Complete if trace.steps.len() >= max_steps as usize => (Outcome::Pass, None),
+        RecordedStop::Complete if recorded_legal_actions(&adapter, "verification")?.is_empty() => {
+            (Outcome::Exhausted, None)
         }
-
-        let legal = canonical_actions(enabled)?;
-
-        if !legal.contains(&action) {
-            return Err(mismatch(
-                seed,
-                "recorded action is not enabled during replay",
-            ));
-        }
-
-        adapter.step(&action)?;
-        report.trace.push(&action, adapter.observe())?;
-
-        if let Err(violation) = adapter.check() {
-            report.outcome = Outcome::Violation;
-            report.violation = Some(violation);
-            return Ok(report);
-        }
-    }
-
-    // Match the engine's boundary semantics: reaching the step budget
-    // is Pass, even if the last action also exhausted the action set.
-    if report.steps_executed() < max_steps as usize {
-        let enabled = adapter.enabled();
-
-        if enabled.len() > MAX_ENABLED_ACTIONS {
-            return Err(AdapterError::new("verification enabled action limit exceeded").into());
-        }
-
-        if canonical_actions(enabled)?.is_empty() {
-            report.outcome = Outcome::Exhausted;
-        } else {
+        RecordedStop::Complete => {
             return Err(mismatch(
                 seed,
                 "recorded run ended early but legal actions remain",
             ));
         }
-    }
+    };
 
-    Ok(report)
+    Ok(RunReport {
+        run_seed: seed,
+        outcome,
+        trace,
+        violation,
+        error: None,
+    })
 }
 
 #[cfg(test)]

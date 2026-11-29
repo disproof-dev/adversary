@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
-use crate::{AdapterError, canonical::canonical_json};
+use crate::{
+    AdapterError,
+    canonical::{canonical_json, sha256_hex},
+};
 
 /// Initial state plus the exact actions and observations that followed.
 ///
@@ -44,17 +46,7 @@ impl Trace {
     }
 
     pub fn sha256(&self) -> Result<String, AdapterError> {
-        use std::fmt::Write;
-
-        let bytes = canonical_json(self)?;
-        let digest = Sha256::digest(bytes);
-        let mut hex = String::with_capacity(64);
-
-        for byte in digest.iter() {
-            write!(&mut hex, "{byte:02x}").expect("writing to a String cannot fail");
-        }
-
-        Ok(hex)
+        canonical_json(self).map(|bytes| sha256_hex(&bytes))
     }
 }
 

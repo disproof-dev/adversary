@@ -1,71 +1,59 @@
 use std::{
     fs,
-    path::PathBuf,
+    path::Path,
     process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
 use serde_json::{Value, json};
 
-static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
+use adversary_core::host::TemporaryDirectory;
+
+#[path = "../../../crates/adversary-core/src/host/test_git.rs"]
+mod test_git;
 
 struct TestRepository {
-    root: PathBuf,
+    directory: TemporaryDirectory,
 }
 
 impl TestRepository {
     fn new(buggy: bool) -> Self {
-        let root = loop {
-            let sequence = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
-            let candidate = std::env::temp_dir().join(format!(
-                "adversary cli test {} {sequence}",
-                std::process::id()
-            ));
-
-            match fs::create_dir(&candidate) {
-                Ok(()) => break candidate,
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    continue;
-                }
-                Err(error) => panic!("create test directory: {error}"),
-            }
+        let repository = Self {
+            directory: TemporaryDirectory::new("adversary-cli-test").unwrap(),
         };
-
-        let repository = Self { root };
 
         repository.git(&["init", "--template="]);
 
-        fs::create_dir(repository.root.join("src")).unwrap();
-        fs::create_dir(repository.root.join("artifacts")).unwrap();
+        fs::create_dir(repository.root().join("src")).unwrap();
+        fs::create_dir(repository.root().join("artifacts")).unwrap();
 
         // Preserve the fixture's actual source bytes for identity checks.
         // The executable is built by Cargo for this integration test.
         // This temporary repository is not independently compiled.
         fs::write(
-            repository.root.join("src/lib.rs"),
+            repository.root().join("src/lib.rs"),
             include_bytes!("../src/lib.rs"),
         )
         .unwrap();
 
         fs::write(
-            repository.root.join("src/main.rs"),
+            repository.root().join("src/main.rs"),
             include_bytes!("../src/main.rs"),
         )
         .unwrap();
 
         fs::write(
-            repository.root.join("Cargo.toml"),
+            repository.root().join("Cargo.toml"),
             include_bytes!("../Cargo.toml"),
         )
         .unwrap();
 
         fs::write(
-            repository.root.join("Cargo.lock"),
+            repository.root().join("Cargo.lock"),
             include_bytes!("../../../Cargo.lock"),
         )
         .unwrap();
 
-        fs::write(repository.root.join(".gitignore"), "/artifacts/\n").unwrap();
+        fs::write(repository.root().join(".gitignore"), "/artifacts/\n").unwrap();
 
         let config = json!({
             "schema": 1,
@@ -84,32 +72,24 @@ impl TestRepository {
         });
 
         fs::write(
-            repository.root.join("adv.json"),
+            repository.root().join("adv.json"),
             serde_json::to_vec_pretty(&config).unwrap(),
         )
         .unwrap();
 
         repository.git(&["add", "."]);
-        repository.git(&[
-            "-c",
-            "user.name=Adversary Test",
-            "-c",
-            "user.email=adversary-test@example.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "core.hooksPath=.git/disabled-test-hooks",
-            "commit",
-            "-m",
-            "CLI test fixture",
-        ]);
+        test_git::commit(repository.root(), "CLI test fixture");
 
         repository
     }
 
+    fn root(&self) -> &Path {
+        self.directory.path()
+    }
+
     fn git(&self, args: &[&str]) {
         let output = Command::new("git")
-            .current_dir(&self.root)
+            .current_dir(self.root())
             .args(args)
             .output()
             .unwrap();
@@ -119,7 +99,7 @@ impl TestRepository {
 
     fn run(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_adversary-fixture"))
-            .current_dir(&self.root)
+            .current_dir(self.root())
             .env_remove("ADVERSARY_EXPECTED_SOURCE")
             .args(["--config", "adv.json"])
             .args(args)
@@ -130,14 +110,8 @@ impl TestRepository {
     fn bundle_bytes(&self, name: &str) -> Vec<Vec<u8>> {
         ["failure.json", "trace.jsonl", "summary.json"]
             .iter()
-            .map(|file| fs::read(self.root.join("artifacts").join(name).join(file)).unwrap())
+            .map(|file| fs::read(self.root().join("artifacts").join(name).join(file)).unwrap())
             .collect()
-    }
-}
-
-impl Drop for TestRepository {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
@@ -156,20 +130,20 @@ fn stdout_json(output: &Output) -> Value {
 }
 
 #[test]
-fn verification_matches_across_separate_processes() {
+fn verification_matches_across_separate_repositories_and_processes() {
     for buggy in [false, true] {
-        let repository = TestRepository::new(buggy);
+        let first_repository = TestRepository::new(buggy);
+        let second_repository = TestRepository::new(buggy);
+        let arguments = ["verify", "--seeds", "10", "--steps", "200", "--seed", "42"];
 
-        let first = repository.run(&["verify", "--seeds", "10", "--steps", "200", "--seed", "42"]);
-        let second = repository.run(&["verify", "--seeds", "10", "--steps", "200", "--seed", "42"]);
+        let first = first_repository.run(&arguments);
+        let second = second_repository.run(&arguments);
 
         assert_code(&first, 0);
         assert_code(&second, 0);
+        assert_eq!(first.stdout, second.stdout);
 
         let first = stdout_json(&first);
-        let second = stdout_json(&second);
-
-        assert_eq!(first, second);
         assert_eq!(first["status"], json!("verified"));
         assert_eq!(first["verification"]["seeds"].as_array().unwrap().len(), 10);
     }
@@ -195,7 +169,7 @@ fn clean_campaign_saves_summary_and_exits_zero() {
     assert_eq!(printed["status"], json!("budget_complete"));
     assert_eq!(printed["runs_started"], json!(10));
 
-    let destination = repository.root.join("artifacts/clean");
+    let destination = repository.root().join("artifacts/clean");
 
     assert!(destination.join("summary.json").is_file());
     assert!(!destination.join("failure.json").exists());
@@ -271,7 +245,7 @@ fn discovery_replay_and_shrink_preserve_the_original_bundle() {
     assert_eq!(repository.bundle_bytes("original"), original_bytes);
 
     fs::write(
-        repository.root.join("src/main.rs"),
+        repository.root().join("src/main.rs"),
         "// deliberately modified source\n",
     )
     .unwrap();
@@ -294,7 +268,7 @@ fn runner_checks_wrapper_source_snapshot() {
 
     let run_with_snapshot = |snapshot: &Value| {
         Command::new(env!("CARGO_BIN_EXE_adversary-fixture"))
-            .current_dir(&repository.root)
+            .current_dir(repository.root())
             .args([
                 "--config", "adv.json", "verify", "--seeds", "1", "--steps", "1",
             ])
@@ -338,7 +312,7 @@ fn runner_checks_wrapper_source_snapshot() {
     }
 
     let malformed = Command::new(env!("CARGO_BIN_EXE_adversary-fixture"))
-        .current_dir(&repository.root)
+        .current_dir(repository.root())
         .args([
             "--config", "adv.json", "verify", "--seeds", "1", "--steps", "1",
         ])

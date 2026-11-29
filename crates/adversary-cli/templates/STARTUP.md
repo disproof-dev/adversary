@@ -47,9 +47,13 @@ Never weaken an invariant merely to make a failure disappear.
 The generated adapter intentionally returns a not-implemented error.
 Replace every placeholder before claiming readiness. Report status as
 ready, unsupported, or blocked, supported by actual verification results.
-Build from this directory (`cd .adv` from the target root) so this runner's
+The runner uses the copy of `adversary-core` bundled in `vendor/adversary-core`.
+Commit that directory with the adapter so verification and replay can identify
+the exact engine source. Build from this directory (`cd .adv` from the target root) so this runner's
 rust-toolchain.toml controls Cargo, including in historical checkouts. Record
 both the original upstream SHA and the later adapter/harness commit in the report.
+After updating the manifest, run `cargo generate-lockfile`, `cargo fetch --locked`,
+and `cargo build --offline --locked` from `.adv`.
 The wrapper uses offline, locked builds. Its build timeout defaults to 900 seconds
 and runner timeout to 300 seconds; set ADV_BUILD_TIMEOUT_SECS or ADV_TIMEOUT_SECS
 to a positive integer to override. Timeouts are infrastructure errors (exit 2),

@@ -3,8 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Adapter, AdapterError, Failure, Outcome, Provenance, ReplayMode, Trace, canonical_actions,
-    canonical_json, engine::MAX_ENABLED_ACTIONS, replay,
+    Adapter, AdapterError, Failure, Outcome, Provenance, ReplayMode, Trace, replay,
+    replay::{RecordedStop, execute_recorded},
 };
 
 pub const DEFAULT_SHRINK_ATTEMPTS: u32 = 500;
@@ -135,46 +135,16 @@ fn evaluate_candidate<A: Adapter>(
     actions: Vec<serde_json::Value>,
 ) -> Result<Option<Failure>, AdapterError> {
     let mut adapter = A::new(reference.run_seed, &reference.config)?;
-    let mut trace = Trace::new(adapter.observe());
-    let mut violation = adapter.check().err();
-
-    for recorded in &actions {
-        // Do not silently truncate actions after an earlier violation.
-        if violation.is_some() {
-            return Ok(None);
-        }
-
-        let action: A::Action = match serde_json::from_value(recorded.clone()) {
-            Ok(action) => action,
-            Err(_) => return Ok(None),
-        };
-
-        if canonical_json(&action)? != canonical_json(recorded)? {
-            return Ok(None);
-        }
-
-        let enabled = adapter.enabled();
-
-        if enabled.len() > MAX_ENABLED_ACTIONS {
-            return Err(AdapterError::new("shrink enabled action limit exceeded"));
-        }
-
-        let legal = canonical_actions(enabled)?;
-
-        if !legal.contains(&action) {
-            return Ok(None);
-        }
-
-        adapter.step(&action)?;
-        trace.push(&action, adapter.observe())?;
-        violation = adapter.check().err();
-    }
-
-    let Some(violation) = violation else {
+    let (trace, stop) = execute_recorded(&mut adapter, &actions, "shrink")?;
+    let RecordedStop::Violation(violation) = stop else {
         return Ok(None);
     };
 
-    if violation.id != reference.violation.id || violation.class != reference.violation.class {
+    // An earlier violation would leave some candidate actions unexecuted.
+    if trace.steps.len() != actions.len()
+        || violation.id != reference.violation.id
+        || violation.class != reference.violation.class
+    {
         return Ok(None);
     }
 

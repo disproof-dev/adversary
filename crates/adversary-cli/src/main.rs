@@ -1,27 +1,25 @@
 //! Global Adversary command wrapper.
 
-mod scaffold;
-mod watchdog;
+use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 
-use std::{
-    ffi::OsString,
-    path::PathBuf,
-    process::{Command, ExitCode},
-};
+use adversary_core::{AdapterError, cli::RunnerCommand, host, load_config};
+use clap::builder::styling::{AnsiColor, Styles};
+use clap::{Arg, Args, CommandFactory, FromArgMatches, Parser, Subcommand, value_parser};
+use owo_colors::{OwoColorize, Style};
 
-use adversary_core::{AdapterError, cli::RunnerCommand, load_config};
-use clap::{Args, Parser, Subcommand};
+const DEFAULT_CONFIG: &str = ".adv/adv.json";
+const SCAFFOLD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/scaffold.tar"));
 
 #[derive(Debug, Parser)]
 #[command(
     name = "adv",
     version,
-    about = "Deterministic simulation testing for existing repositories"
+    about = "Find, reproduce, and shrink software failures with deterministic simulation testing."
 )]
 struct Cli {
-    /// Runner configuration file.
-    #[arg(long, global = true, default_value = ".adv/adv.json")]
-    config: PathBuf,
+    // Continue accepting `adv --config FILE <runner command>`.
+    #[arg(long, hide = true)]
+    config: Option<PathBuf>,
 
     #[command(subcommand)]
     command: Commands,
@@ -38,107 +36,107 @@ enum Commands {
 
 #[derive(Debug, Args)]
 struct InitArgs {
-    /// Local path to the adversary-core crate.
-    #[arg(long, value_name = "DIRECTORY")]
-    core_path: PathBuf,
+    /// Directory in which to create .adv/.
+    #[arg(default_value = ".", value_name = "PATH")]
+    path: PathBuf,
+
+    #[arg(long, hide = true, num_args = 0..=1, default_missing_value = "")]
+    core_path: Option<OsString>,
+
+    #[arg(long, hide = true, num_args = 0..=1, default_missing_value = "")]
+    config: Option<OsString>,
+}
+
+fn cli_command() -> clap::Command {
+    let styles = Styles::styled()
+        .header(AnsiColor::Cyan.on_default().bold())
+        .usage(AnsiColor::Cyan.on_default().bold())
+        .literal(AnsiColor::Cyan.on_default())
+        .placeholder(AnsiColor::Yellow.on_default());
+    Cli::command()
+        .styles(styles)
+        .mut_subcommands(|command| match command.get_name() {
+            "init" => command.override_usage("adv init [PATH]"),
+            _ => command.arg(
+                Arg::new("runner_config")
+                    .long("config")
+                    .value_name("CONFIG")
+                    .value_parser(value_parser!(PathBuf))
+                    .help("Runner configuration file [default: .adv/adv.json]"),
+            ),
+        })
 }
 
 fn main() -> ExitCode {
-    let arguments: Vec<OsString> = std::env::args_os().collect();
-
-    let cli = match Cli::try_parse_from(&arguments) {
-        Ok(cli) => cli,
-        Err(error) => {
-            let code = if error.use_stderr() { 2 } else { 0 };
-
-            if error.print().is_err() {
-                return ExitCode::from(2);
-            }
-
-            return ExitCode::from(code);
-        }
+    let arguments: Vec<OsString> = host::arguments().collect();
+    let matches = match cli_command().try_get_matches_from(&arguments) {
+        Ok(matches) => matches,
+        Err(error) => return ExitCode::from(host::print_usage(&error)),
     };
 
-    let result = match cli.command {
-        Commands::Init(options) => {
-            if cli.config != std::path::Path::new(".adv/adv.json") {
-                Err(AdapterError::new(
-                    "init creates .adv/adv.json; custom --config paths are not supported for init",
-                ))
-            } else {
-                initialize(&options)
+    let result = Cli::from_arg_matches(&matches)
+        .map_err(|error| AdapterError::new(error.to_string()))
+        .and_then(|cli| match cli.command {
+            Commands::Init(options) => initialize(&options, cli.config.is_some()),
+            Commands::Run(_) => {
+                let config = matches
+                    .subcommand()
+                    .and_then(|(_, command)| command.get_one::<PathBuf>("runner_config"));
+                let config = config
+                    .or(cli.config.as_ref())
+                    .map_or_else(|| std::path::Path::new(DEFAULT_CONFIG), PathBuf::as_path);
+                delegate(config, &arguments[1..])
             }
-        }
-
-        Commands::Run(_) => delegate(&cli.config, &arguments[1..]),
-    };
+        });
 
     match result {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
-            eprintln!("adv: {error}");
+            let prefix = "adv:".style(Style::new().red().bold());
+            host::print_terminal_stderr(format_args!("{prefix} {error}\n"));
             ExitCode::from(2)
         }
     }
 }
 
-fn initialize(options: &InitArgs) -> Result<u8, AdapterError> {
-    let root = std::env::current_dir().map_err(|error| AdapterError::new(error.to_string()))?;
+fn initialize(options: &InitArgs, config_before_command: bool) -> Result<u8, AdapterError> {
+    if options.core_path.is_some() {
+        return Err(AdapterError::new(
+            "--core-path is no longer needed. Use adv init [PATH].",
+        ));
+    }
+    if config_before_command || options.config.is_some() {
+        return Err(AdapterError::new(
+            "init always creates .adv/adv.json. Use adv init [PATH] to choose the target directory.",
+        ));
+    }
 
-    scaffold::init(&root, &options.core_path)?;
-
-    println!("Created .adv/.");
-    println!();
-    println!("Agent handoff:");
-    println!("Read .adv/STARTUP.md and the target repository source.");
-    println!("Implement the adapter and justified correctness properties.");
-    println!("Record changes and verification results in .adv/ADAPTER_REPORT.md.");
-    println!();
-    println!("Prepare dependencies after reviewing the generated manifest:");
-    println!("  (cd .adv && cargo generate-lockfile)");
-    println!("  (cd .adv && cargo fetch --locked)");
-    println!("  (cd .adv && cargo build --offline --locked)");
-    println!();
-    println!("The adapter intentionally fails until implemented.");
-    println!("Review and commit source changes before running adv verify.");
+    let root = host::initialize_scaffold(&options.path, SCAFFOLD)?;
+    let destination = root.join(".adv");
+    let label = Style::new().cyan().bold();
+    host::print_terminal_stdout(format_args!(
+        "{} {}/\n{} {}\n{} {}\nAfter setup, run `{}` from {}.\n",
+        "Created".style(Style::new().green().bold()),
+        destination.display(),
+        "Setup guide:".style(label),
+        destination.join("STARTUP.md").display(),
+        "Adapter:".style(label),
+        destination.join("src/adapter.rs").display(),
+        "adv verify".style(label),
+        root.display()
+    ));
 
     Ok(0)
 }
 
 fn delegate(config_path: &std::path::Path, arguments: &[OsString]) -> Result<u8, AdapterError> {
-    use std::io::Write;
-
-    let build_limit = watchdog::limit("ADV_BUILD_TIMEOUT_SECS", 900)?;
-    let run_limit = watchdog::limit("ADV_TIMEOUT_SECS", 300)?;
+    let timeouts = host::RunnerTimeouts::from_environment()?;
     let config = load_config(config_path)?;
     let before = source_provenance(&config)?;
-
-    let manifest = config
-        .runner_manifest
-        .canonicalize()
+    let manifest = host::canonicalize(&config.runner_manifest)
         .map_err(|error| AdapterError::new(format!("cannot locate runner manifest: {error}")))?;
-
-    let build = watchdog::output(
-        Command::new("cargo")
-            .current_dir(
-                manifest
-                    .parent()
-                    .ok_or_else(|| AdapterError::new("runner manifest has no parent"))?,
-            )
-            .arg("build")
-            .arg("--manifest-path")
-            .arg(&manifest)
-            .arg("--bins")
-            .arg("--release")
-            .arg("--offline")
-            .arg("--locked")
-            .arg("--message-format=json"),
-        build_limit,
-    )?;
-
-    std::io::stderr()
-        .write_all(&build.stderr)
-        .map_err(|error| AdapterError::new(error.to_string()))?;
+    let build = host::build_runner(&manifest, timeouts.build)?;
+    host::write_stderr(&build.stderr)?;
 
     let messages =
         String::from_utf8(build.stdout).map_err(|error| AdapterError::new(error.to_string()))?;
@@ -150,7 +148,7 @@ fn delegate(config_path: &std::path::Path, arguments: &[OsString]) -> Result<u8,
             Ok(message) => message,
             Err(_) => {
                 // Other build tools can emit non-JSON output.
-                eprintln!("{line}");
+                host::print_stderr(format_args!("{line}\n"));
                 continue;
             }
         };
@@ -158,7 +156,7 @@ fn delegate(config_path: &std::path::Path, arguments: &[OsString]) -> Result<u8,
         if message["reason"] == "compiler-message"
             && let Some(rendered) = message["message"]["rendered"].as_str()
         {
-            eprint!("{rendered}");
+            host::print_stderr(format_args!("{rendered}"));
         }
 
         if message["reason"] != "compiler-artifact" {
@@ -169,8 +167,7 @@ fn delegate(config_path: &std::path::Path, arguments: &[OsString]) -> Result<u8,
             continue;
         };
 
-        let message_manifest = std::path::Path::new(message_manifest)
-            .canonicalize()
+        let message_manifest = host::canonicalize(std::path::Path::new(message_manifest))
             .map_err(|error| AdapterError::new(error.to_string()))?;
 
         if message_manifest != manifest {
@@ -215,14 +212,9 @@ fn delegate(config_path: &std::path::Path, arguments: &[OsString]) -> Result<u8,
     let expected_source =
         serde_json::to_string(&before).map_err(|error| AdapterError::new(error.to_string()))?;
 
-    let mut child = watchdog::spawn(
-        Command::new(executable)
-            .args(arguments)
-            .env("ADVERSARY_EXPECTED_SOURCE", expected_source),
-    )?;
-    let status = watchdog::wait(&mut child, run_limit, "runner")?;
+    let code = host::run_runner(&executable, arguments, &expected_source, timeouts.run)?;
 
-    match status.code() {
+    match code {
         Some(0) => Ok(0),
         Some(1) => Ok(1),
         Some(2) => Ok(2),
@@ -252,9 +244,7 @@ mod tests {
 
     #[test]
     fn wrapper_command_definition_is_consistent() {
-        use clap::CommandFactory;
-
-        Cli::command().debug_assert();
+        cli_command().debug_assert();
     }
 
     #[test]
@@ -272,17 +262,10 @@ mod tests {
     }
 
     #[test]
-    fn init_requires_an_explicit_core_dependency_path() {
-        assert!(Cli::try_parse_from(["adv", "init"]).is_err());
-
-        let parsed = Cli::try_parse_from([
-            "adv",
-            "init",
-            "--core-path",
-            "/example/adversary/crates/adversary-core",
-        ])
-        .unwrap();
-
-        assert!(matches!(parsed.command, Commands::Init(_)));
+    fn init_defaults_to_the_current_directory() {
+        let parsed = Cli::try_parse_from(["adv", "init"]).unwrap();
+        assert!(
+            matches!(parsed.command, Commands::Init(options) if options.path == std::path::Path::new("."))
+        );
     }
 }
