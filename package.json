@@ -1,0 +1,13 @@
+{
+  "name": "adversary-workspace",
+  "private": true,
+  "packageManager": "pnpm@12.21.0",
+  "scripts": {
+    "dev": "pnpm --filter @adversary/studio dev",
+    "build": "pnpm --filter @adversary/studio build",
+    "typecheck": "pnpm --filter @adversary/studio typecheck",
+    "lint": "pnpm --filter @adversary/studio lint",
+    "format": "pnpm --filter @adversary/studio format",
+    "format:check": "pnpm --filter @adversary/studio format:check"
+  }
+}

@@ -26,7 +26,8 @@ Paths in this table are the proposed implementation boundaries. Modules can be a
 | `crates/adversary-cli/src/lib.rs` and sibling modules `project`, `request`, `execute` | Proposed host SDK for discovering runners, describing checks, validating requests, building/delegating and reporting output. Extract existing wrapper behavior here. Embedded clients can consume the library. |
 | `crates/adversary-cli/src/main.rs` and `src/tui/` | Argument routing, terminal lifecycle and forms. Both the flags and forms submit the same typed request to the host SDK. |
 | `crates/adversary-cli/templates/` and `build.rs` | Target-project scaffold, pinned engine bundle, shared guide, property and report templates. Generate explicit input paths including vendored files. |
-| `crates/adversary-studio/` | Proposed local read-only server and web UI. Use core decoders and the SDK's artifact discovery. Embed built UI assets for installed use. |
+| `crates/adversary-studio/` | Proposed local read-only server. Use core decoders and the SDK's artifact discovery. Embed built UI assets for installed use. |
+| `studio/` | React and TypeScript frontend in the root pnpm workspace. Vite builds the static assets for the local server. |
 | `integrations/agent-skills/adversary/SKILL.md` | Portable instructions for skill-aware agents, referring to the installed guide and CLI. Agents can also read the guide directly. |
 | `integrations/pi/` | Optional first-party harness launched by `adv agent`. Package provider integration, session UI, context loading and command tools here. |
 | `examples/fixture/` and existing CLI/core tests | Exercise end-to-end selection, replay, artifact compatibility and comparable results across entry points. Reuse the synthetic golden bundle for Studio and legacy loading. |
