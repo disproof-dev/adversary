@@ -11,6 +11,7 @@ Checked items here identify implementations and tests present in the tree. They 
 - [x] Rust adapter API, bounded seeded exploration, deterministic verification and canonical traces. [Engine](crates/adversary-core/src/engine.rs) · [Engine tests](crates/adversary-core/tests/engine.rs)
 - [x] Strict replay, deletion-based shrinking and v1 bundles with trace validation. [Replay](crates/adversary-core/src/replay.rs) · [Shrinker](crates/adversary-core/src/shrink.rs) · [Golden fixture](examples/fixture/tests/golden.rs)
 - [x] Default runner scaffold, offline locked wrapper build, clean-checkout provenance and host watchdog. [Wrapper](crates/adversary-cli/src/main.rs) · [Scaffold tests](crates/adversary-cli/tests/init.rs) · [Watchdog](crates/adversary-core/src/host/watchdog.rs)
+- [x] Add a [root README](README.md) with a fixture walkthrough and current setup instructions. Verified the documented fixture test, local `cargo install --locked`, default scaffolding, dependency setup, named scaffolding, and relative links.
 
 ## 1. Host SDK, discovery and scaffold
 
