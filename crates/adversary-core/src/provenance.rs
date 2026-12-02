@@ -105,9 +105,7 @@ fn clean_target_commit(root: &Path) -> Result<String, AdapterError> {
     let actual_root =
         host::canonicalize(root).map_err(|error| AdapterError::new(error.to_string()))?;
 
-    let git_root = host::git(root, &["rev-parse", "--show-toplevel"])?;
-    let git_root = host::canonicalize(Path::new(git_root.trim()))
-        .map_err(|error| AdapterError::new(error.to_string()))?;
+    let git_root = host::git_worktree_root(root)?;
 
     if actual_root != git_root {
         return Err(AdapterError::new(

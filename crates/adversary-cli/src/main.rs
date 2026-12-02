@@ -2,12 +2,16 @@
 
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 
-use adversary_core::{AdapterError, cli::RunnerCommand, host, load_config};
+use adversary_cli::{
+    execute::execute,
+    project::RunnerSelection,
+    request::{RunRequest, RunnerCommand},
+};
+use adversary_core::{AdapterError, host};
 use clap::builder::styling::{AnsiColor, Styles};
 use clap::{Arg, Args, CommandFactory, FromArgMatches, Parser, Subcommand, value_parser};
 use owo_colors::{OwoColorize, Style};
 
-const DEFAULT_CONFIG: &str = ".adv/adv.json";
 const SCAFFOLD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/scaffold.tar"));
 
 #[derive(Debug, Parser)]
@@ -57,19 +61,25 @@ fn cli_command() -> clap::Command {
         .styles(styles)
         .mut_subcommands(|command| match command.get_name() {
             "init" => command.override_usage("adv init [PATH]"),
-            _ => command.arg(
-                Arg::new("runner_config")
-                    .long("config")
-                    .value_name("CONFIG")
-                    .value_parser(value_parser!(PathBuf))
-                    .help("Runner configuration file [default: .adv/adv.json]"),
-            ),
+            _ => command
+                .arg(
+                    Arg::new("runner_config")
+                        .long("config")
+                        .value_name("CONFIG")
+                        .value_parser(value_parser!(PathBuf))
+                        .help("Runner configuration file [default: .adv/adv.json]"),
+                )
+                .arg(
+                    Arg::new("adapter")
+                        .long("adapter")
+                        .value_name("NAME")
+                        .help("Use a named runner in .adv/adapters/"),
+                ),
         })
 }
 
 fn main() -> ExitCode {
-    let arguments: Vec<OsString> = host::arguments().collect();
-    let matches = match cli_command().try_get_matches_from(&arguments) {
+    let matches = match cli_command().try_get_matches_from(host::arguments()) {
         Ok(matches) => matches,
         Err(error) => return ExitCode::from(host::print_usage(&error)),
     };
@@ -78,14 +88,19 @@ fn main() -> ExitCode {
         .map_err(|error| AdapterError::new(error.to_string()))
         .and_then(|cli| match cli.command {
             Commands::Init(options) => initialize(&options, cli.config.is_some()),
-            Commands::Run(_) => {
-                let config = matches
-                    .subcommand()
-                    .and_then(|(_, command)| command.get_one::<PathBuf>("runner_config"));
-                let config = config
-                    .or(cli.config.as_ref())
-                    .map_or_else(|| std::path::Path::new(DEFAULT_CONFIG), PathBuf::as_path);
-                delegate(config, &arguments[1..])
+            Commands::Run(command) => {
+                let (_, options) = matches.subcommand().expect("parsed runner command");
+                let config = options
+                    .get_one::<PathBuf>("runner_config")
+                    .cloned()
+                    .or(cli.config);
+                let name = options.get_one::<String>("adapter").cloned();
+                let selection = RunnerSelection::from_options(config, name)?;
+                let invocation_dir = std::env::current_dir().map_err(|error| {
+                    AdapterError::new(format!("cannot find current directory: {error}"))
+                })?;
+                let request = RunRequest::new(&invocation_dir, &selection, command)?;
+                Ok(execute(&request)?.code())
             }
         });
 
@@ -127,115 +142,6 @@ fn initialize(options: &InitArgs, config_before_command: bool) -> Result<u8, Ada
     ));
 
     Ok(0)
-}
-
-fn delegate(config_path: &std::path::Path, arguments: &[OsString]) -> Result<u8, AdapterError> {
-    let timeouts = host::RunnerTimeouts::from_environment()?;
-    let config = load_config(config_path)?;
-    let before = source_provenance(&config)?;
-    let manifest = host::canonicalize(&config.runner_manifest)
-        .map_err(|error| AdapterError::new(format!("cannot locate runner manifest: {error}")))?;
-    let build = host::build_runner(&manifest, timeouts.build)?;
-    host::write_stderr(&build.stderr)?;
-
-    let messages =
-        String::from_utf8(build.stdout).map_err(|error| AdapterError::new(error.to_string()))?;
-
-    let mut executables = std::collections::BTreeSet::new();
-
-    for line in messages.lines() {
-        let message: serde_json::Value = match serde_json::from_str(line) {
-            Ok(message) => message,
-            Err(_) => {
-                // Other build tools can emit non-JSON output.
-                host::print_stderr(format_args!("{line}\n"));
-                continue;
-            }
-        };
-
-        if message["reason"] == "compiler-message"
-            && let Some(rendered) = message["message"]["rendered"].as_str()
-        {
-            host::print_stderr(format_args!("{rendered}"));
-        }
-
-        if message["reason"] != "compiler-artifact" {
-            continue;
-        }
-
-        let Some(message_manifest) = message["manifest_path"].as_str() else {
-            continue;
-        };
-
-        let message_manifest = host::canonicalize(std::path::Path::new(message_manifest))
-            .map_err(|error| AdapterError::new(error.to_string()))?;
-
-        if message_manifest != manifest {
-            continue;
-        }
-
-        let is_binary = message["target"]["kind"]
-            .as_array()
-            .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"));
-
-        if is_binary && let Some(executable) = message["executable"].as_str() {
-            executables.insert(PathBuf::from(executable));
-        }
-    }
-
-    if !build.status.success() {
-        return Err(AdapterError::new(format!(
-            "runner build failed: {}",
-            build.status
-        )));
-    }
-
-    if executables.len() != 1 {
-        return Err(AdapterError::new(
-            "runner package must produce exactly one binary",
-        ));
-    }
-
-    let executable = executables
-        .into_iter()
-        .next()
-        .ok_or_else(|| AdapterError::new("runner executable is missing"))?;
-
-    let after_config = load_config(config_path)?;
-
-    if after_config != config || source_provenance(&after_config)? != before {
-        return Err(AdapterError::new(
-            "configuration or source inputs changed during the runner build",
-        ));
-    }
-
-    let expected_source =
-        serde_json::to_string(&before).map_err(|error| AdapterError::new(error.to_string()))?;
-
-    let code = host::run_runner(&executable, arguments, &expected_source, timeouts.run)?;
-
-    match code {
-        Some(0) => Ok(0),
-        Some(1) => Ok(1),
-        Some(2) => Ok(2),
-        Some(code) => Err(AdapterError::new(format!(
-            "runner exited with unexpected code {code}"
-        ))),
-        None => Err(AdapterError::new("runner terminated without an exit code")),
-    }
-}
-
-fn source_provenance(
-    config: &adversary_core::ResolvedConfig,
-) -> Result<adversary_core::Provenance, AdapterError> {
-    let inputs: Vec<&str> = config.adapter_inputs.iter().map(String::as_str).collect();
-
-    adversary_core::capture_provenance(
-        &config.target_root,
-        &config.adapter_root,
-        &inputs,
-        &config.lockfile,
-    )
 }
 
 #[cfg(test)]

@@ -157,6 +157,12 @@ pub(crate) fn git(root: &Path, args: &[&str]) -> Result<String, AdapterError> {
     String::from_utf8(output.stdout).map_err(|error| AdapterError::new(error.to_string()))
 }
 
+pub fn git_worktree_root(directory: &Path) -> Result<PathBuf, AdapterError> {
+    let root = git(directory, &["rev-parse", "--show-toplevel"])?;
+    let root = root.strip_suffix('\n').unwrap_or(&root);
+    canonicalize(Path::new(root)).map_err(|error| io_error("cannot locate Git root", error))
+}
+
 pub(crate) struct Stopwatch(Instant);
 
 impl Stopwatch {
@@ -276,12 +282,14 @@ pub fn build_runner(
 #[cfg(feature = "cli-host")]
 pub fn run_runner(
     executable: &Path,
+    working_dir: &Path,
     arguments: &[std::ffi::OsString],
     expected_source: &str,
     timeout: std::time::Duration,
 ) -> Result<Option<i32>, AdapterError> {
     let mut child = watchdog::spawn(
         process::Command::new(executable)
+            .current_dir(working_dir)
             .args(arguments)
             .env("ADVERSARY_EXPECTED_SOURCE", expected_source),
     )?;

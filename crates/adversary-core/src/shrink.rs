@@ -26,6 +26,15 @@ pub struct ShrinkReport {
     pub minimized_trace: Trace,
 }
 
+pub(crate) fn validate_attempt_budget(max_attempts: u32) -> Result<(), AdapterError> {
+    if max_attempts == 0 || max_attempts > MAX_SHRINK_ATTEMPTS {
+        return Err(AdapterError::new(format!(
+            "shrink attempts must be between 1 and {MAX_SHRINK_ATTEMPTS}"
+        )));
+    }
+    Ok(())
+}
+
 /// Shrinks a failure without modifying the original.
 ///
 /// The attempt budget counts candidate executions only. The original and
@@ -35,11 +44,7 @@ pub fn shrink<A: Adapter>(
     current: &Provenance,
     max_attempts: u32,
 ) -> Result<ShrinkReport, AdapterError> {
-    if max_attempts == 0 || max_attempts > MAX_SHRINK_ATTEMPTS {
-        return Err(AdapterError::new(format!(
-            "shrink attempts must be between 1 and {MAX_SHRINK_ATTEMPTS}"
-        )));
-    }
+    validate_attempt_budget(max_attempts)?;
 
     for _ in 0..2 {
         require_confirmation::<A>(original, current)?;

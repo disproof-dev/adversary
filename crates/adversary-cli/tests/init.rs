@@ -7,6 +7,7 @@ use std::{
 
 use serde_json::Value;
 
+use adversary_cli::project::{Project, RunnerSelection};
 use adversary_core::host::TemporaryDirectory;
 
 #[path = "../../adversary-core/src/host/test_git.rs"]
@@ -247,10 +248,17 @@ fn init_preserves_existing_destination_entries() {
 fn runner_config_can_be_supplied_in_either_position() {
     let directory = test_directory();
     for arguments in [
-        ["verify", "--config", "custom.json"],
-        ["--config", "custom.json", "verify"],
+        &["verify", "--config", "custom.json"][..],
+        &["--config", "custom.json", "verify"],
+        &[
+            "--config",
+            "ignored.json",
+            "verify",
+            "--config",
+            "custom.json",
+        ],
     ] {
-        let output = adv(directory.path(), &arguments);
+        let output = adv(directory.path(), arguments);
         assert_code(&output, 2);
         assert!(
             String::from_utf8_lossy(&output.stderr)
@@ -261,6 +269,59 @@ fn runner_config_can_be_supplied_in_either_position() {
     let help = adv(directory.path(), &["verify", "--help"]);
     assert_code(&help, 0);
     assert!(String::from_utf8_lossy(&help.stdout).contains("--config <CONFIG>"));
+}
+
+#[test]
+fn direct_runner_selection_rejects_bad_inputs_before_building() {
+    let directory = test_directory();
+    let root = directory.path();
+    assert_code(&initialize(root), 0);
+    assert_code(
+        &Command::new("git")
+            .current_dir(root)
+            .arg("init")
+            .output()
+            .unwrap(),
+        0,
+    );
+    let nested = root.join("nested");
+    fs::create_dir(&nested).unwrap();
+
+    // The scaffold has no lockfile and has not been committed. These errors
+    // must surface before wrapper provenance or Cargo can fail.
+    for (arguments, message) in [
+        (&["verify", "--adapter", "default"][..], "omit --adapter"),
+        (&["verify", "--adapter", "sessions"][..], "is reserved"),
+        (
+            &["verify", "--adapter", "../storage"][..],
+            "invalid adapter name",
+        ),
+        (
+            &["verify", "--adapter", "storage"][..],
+            "cannot locate configuration",
+        ),
+        (
+            &["--config", "custom.json", "verify", "--adapter", "storage"][..],
+            "--adapter and --config cannot be used together",
+        ),
+        (
+            &["verify", "--config", "custom.json", "--adapter", "storage"][..],
+            "--adapter and --config cannot be used together",
+        ),
+        (
+            &["verify", "--seeds", "10000", "--steps", "1000"][..],
+            "verification total step budget exceeded",
+        ),
+    ] {
+        let output = adv(&nested, arguments);
+        assert_code(&output, 2);
+        assert!(output.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(message),
+            "expected {message:?} in {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 #[test]
@@ -321,7 +382,7 @@ fn generated_runner_builds_and_reports_unimplemented_adapter() {
     git(&["add", "."]);
     test_git::commit(directory.path(), "Generated adapter scaffold");
 
-    let output = adv_command(directory.path())
+    let output = adv_command(&directory.path().join(".adv/src"))
         .env_remove("RUSTUP_TOOLCHAIN")
         .arg("verify")
         .output()
@@ -336,7 +397,7 @@ fn generated_runner_builds_and_reports_unimplemented_adapter() {
 }
 
 #[test]
-fn failed_confirmation_saves_inconclusive_diagnostics() {
+fn wrapper_preserves_diagnostics_and_routes_named_runner_from_subfolder() {
     let directory = test_directory();
 
     assert_code(&initialize(directory.path()), 0);
@@ -358,9 +419,13 @@ pub struct Target {
 impl Adapter for Target {
     type Action = Value;
 
-    fn new(_seed: u64, _config: &Value) -> Result<Self, AdapterError> {
+    fn new(_seed: u64, config: &Value) -> Result<Self, AdapterError> {
         Ok(Self {
-            instance: NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed),
+            instance: if config["stable"] == true {
+                0
+            } else {
+                NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed)
+            },
         })
     }
 
@@ -408,6 +473,30 @@ impl Adapter for Target {
     assert_code(&build, 0);
 
     fs::create_dir_all(directory.path().join(".adv/artifacts")).unwrap();
+    let adapter_dir = directory.path().join(".adv/adapters");
+    fs::create_dir_all(adapter_dir.join("storage")).unwrap();
+    fs::create_dir_all(adapter_dir.join("broken")).unwrap();
+    fs::write(adapter_dir.join("broken/adv.json"), b"{").unwrap();
+    let default_config = fs::read(directory.path().join(".adv/adv.json")).unwrap();
+    let mut named_config: Value = serde_json::from_slice(&default_config).unwrap();
+    named_config["target_root"] = "../../../".into();
+    named_config["runner_manifest"] = "../../Cargo.toml".into();
+    named_config["adapter_root"] = "../..".into();
+    named_config["lockfile"] = "../../Cargo.lock".into();
+    named_config["artifacts_dir"] = "../../artifacts/storage".into();
+    named_config["target_config"] = serde_json::json!({"stable": true});
+    named_config["adapter_inputs"]
+        .as_array_mut()
+        .unwrap()
+        .push("adapters/storage/adv.json".into());
+    fs::write(
+        adapter_dir.join("storage/adv.json"),
+        serde_json::to_vec(&named_config).unwrap(),
+    )
+    .unwrap();
+    let nested = directory.path().join("nested dir");
+    fs::create_dir(&nested).unwrap();
+    fs::write(nested.join("README.md"), "A tracked invocation directory.").unwrap();
 
     let git = |arguments: &[&str]| {
         let output = Command::new("git")
@@ -442,6 +531,7 @@ impl Adapter for Target {
 
     assert_eq!(printed["status"], "inconclusive");
     assert_eq!(printed["confirmed"], false);
+    assert_eq!(printed["output"], ".adv/artifacts/inconclusive");
 
     let destination = directory.path().join(".adv/artifacts/inconclusive");
 
@@ -476,6 +566,123 @@ impl Adapter for Target {
     assert_ne!(
         discovery["violation"]["evidence"],
         confirmations[0]["violation"]["evidence"]
+    );
+
+    let runners = Project::discover(&nested).unwrap().runners().unwrap();
+    let [default, broken, storage] = runners.as_slice() else {
+        panic!("expected the default and both named runners");
+    };
+    assert_eq!(default.selection, RunnerSelection::Default);
+    assert!(default.runner.is_ok());
+    assert!(
+        broken
+            .runner
+            .as_ref()
+            .unwrap_err()
+            .message
+            .contains("broken")
+    );
+    assert!(storage.runner.is_ok());
+
+    let verify = [
+        "verify",
+        "--adapter",
+        "storage",
+        "--seeds",
+        "1",
+        "--steps",
+        "1",
+        "--seed",
+        "18446744073709551615",
+    ];
+    let first = adv(&nested, &verify);
+    let second = adv(&nested, &verify);
+    assert_code(&first, 0);
+    assert_code(&second, 0);
+    assert_eq!(first.stdout, second.stdout);
+    let report: Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(report["config"]["master_seed"], u64::MAX);
+    assert_eq!(report["target_config"]["stable"], true);
+
+    let outside = test_directory();
+    let config = adapter_dir.join("storage/adv.json");
+    let explicit = adv_command(outside.path())
+        .args(["--config", "ignored.json", "verify", "--config"])
+        .arg(config)
+        .args([
+            "--seeds",
+            "1",
+            "--steps",
+            "1",
+            "--seed",
+            "18446744073709551615",
+        ])
+        .output()
+        .unwrap();
+    assert_code(&explicit, 0);
+    assert_eq!(first.stdout, explicit.stdout);
+
+    let original = "../.adv/artifacts/named failure";
+    let output = adv(
+        &nested,
+        &[
+            "test",
+            "--adapter",
+            "storage",
+            "--runs",
+            "1",
+            "--steps",
+            "1",
+            "--output",
+            original,
+        ],
+    );
+    assert_code(&output, 1);
+    let original_bundle = adversary_core::load_failure_bundle(&nested.join(original)).unwrap();
+    assert!(original_bundle.failure.actions.is_empty());
+    let minimized = "../.adv/artifacts/minimized named failure";
+    let shrink = adv(
+        &nested,
+        &[
+            "shrink",
+            "../.adv/artifacts/named failure/failure.json",
+            "--adapter",
+            "storage",
+            "--attempts",
+            "1",
+            "--output",
+            minimized,
+        ],
+    );
+    assert_code(&shrink, 0);
+    for failure in [
+        "../.adv/artifacts/named failure/failure.json",
+        "../.adv/artifacts/minimized named failure/failure.json",
+    ] {
+        let replay = adv(&nested, &["replay", "--adapter", "storage", failure]);
+        assert_code(&replay, 1);
+        let replay: Value = serde_json::from_slice(&replay.stdout).unwrap();
+        assert_eq!(replay["report"]["outcome"], "violation");
+        assert_eq!(replay["report"]["violation"]["id"], "test_property");
+        let trace: adversary_core::Trace =
+            serde_json::from_value(replay["report"]["trace"].clone()).unwrap();
+        assert_eq!(
+            trace.sha256().unwrap(),
+            original_bundle.trace.sha256().unwrap()
+        );
+    }
+
+    let retry = adv(
+        &nested,
+        &["test", "--adapter", "storage", "--output", original],
+    );
+    assert_code(&retry, 2);
+    assert!(String::from_utf8_lossy(&retry.stderr).contains("output directory already exists"));
+    assert_eq!(
+        adversary_core::load_failure_bundle(&nested.join(original))
+            .unwrap()
+            .failure,
+        original_bundle.failure,
     );
 
     // Generated artifacts must not dirty the target checkout.

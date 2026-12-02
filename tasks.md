@@ -16,8 +16,10 @@ Checked items here identify implementations and tests present in the tree. They 
 
 Start here. Work primarily in `crates/adversary-cli` and its templates. Spec §§2–6.
 
-- [ ] Extract project discovery, typed command requests, validation and execution from the global CLI. Direct invocation still returns the existing JSON and exit codes. Cargo-specific build and launch stay behind the host boundary.
-- [ ] Resolve default, named and explicit config paths into a runner reference. Cover a malformed sibling, missing config, reserved names, traversal and conflicting flags. Preserve both existing placements of `--config`.
+- [x] Extract project discovery, typed command requests, validation and execution from the global CLI. Direct invocation still returns the existing JSON and exit codes. Cargo-specific build and launch stay behind the host boundary.
+  - [Host SDK](crates/adversary-cli/src/lib.rs) · [CLI integration](crates/adversary-cli/tests/init.rs). Verified `cargo test -p adversary-cli --locked`, `cargo fmt --all -- --check` and `cargo test --workspace --locked` on Rust 1.100.0. Repeated verification at seed `18446744073709551615` produced identical JSON. Named test and both strict replays exited 1 and matched the initial-state trace hash. Shrink exited 0, and retrying the output path exited 2 with the original failure intact. The v1 golden bundle still round-trips and replays.
+- [x] Resolve default, named and explicit config paths into a runner reference. Cover a malformed sibling, missing config, reserved names, traversal and conflicting flags. Preserve both existing placements of `--config`.
+  - [Runner resolution](crates/adversary-cli/src/project.rs) · [CLI integration](crates/adversary-cli/tests/init.rs). Default and named commands resolved from subdirectories. A standalone explicit config produced the same verification JSON as the named invocation. The tests cover both config placements and their precedence, name and flag errors, and a malformed sibling alongside a usable runner.
 - [ ] Implement atomic `adv adapter add NAME` with independent manifest/lockfile setup, shared vendor/toolchain paths and correct per-runner artifacts. Verify from a target path containing spaces and repeat the command against an existing runner.
 - [ ] Generate the property catalog and update the guide/report handoff. Validate IDs, assumptions, source references and config versions. Verify that all new behavior-affecting sources and shared engine inputs are in the generated input list.
 - [ ] Implement the runner capability description and legacy fallback. Revalidate when runner identity changes. A malformed description or failed build surfaces its actual error.
@@ -29,7 +31,8 @@ Use the SDK runner reference from §1. Put simulation behavior in `adversary-cor
 - [ ] Expose one ordered registry for implemented check IDs and dispatch. Resolve all/selected once. Reject unknown, duplicate and empty explicit selections. Legacy adapters offer opaque All.
 - [ ] Carry resolved scope through initialization, every step, determinism verification, both confirmation replays and shrink candidates. A first unselected failing check must allow a later selected failure to be reported.
 - [ ] Read failure schema 1 and schema 2 before enabling v2 writes. Record the resolved scope in new failures. Replay and shrink inherit it from the input. Cover zero-action failures and a missing historical check.
-- [ ] Connect repeatable `--property` and `--adapter` to verify/test and runner selection to replay/shrink. Reject scope overrides for recorded failures. Compare two named runners with overlapping property IDs.
+- [ ] Connect repeatable `--property` to verify/test and carry the resolved scope through the runner selected by `--adapter`. Reject scope overrides for recorded failures. Compare two named runners with overlapping property IDs.
+  - All four direct commands already accept `--adapter` through the host SDK. Property selection and recorded scope are pending.
 - [ ] Run the fixture through selection → confirmed failure → strict replay → existing shrink → strict replay of reduced failure. Record the selected IDs and results. Retain the v1 golden compatibility check.
 
 ## 3. Integrated CLI and terminal UI

@@ -39,6 +39,22 @@ pub enum RunnerCommand {
     Shrink(ShrinkArgs),
 }
 
+impl RunnerCommand {
+    /// Validate options supplied by a host client before starting the runner.
+    pub fn validate_options(&self) -> Result<(), crate::AdapterError> {
+        match self {
+            Self::Verify(options) => crate::verify::validate_verification_budget(&options.budget())
+                .map_err(|error| crate::AdapterError::new(error.to_string())),
+            Self::Test(options) => crate::engine::validate_campaign_budget(&options.budget()),
+            Self::Replay(options) => validate_failure_path(&options.failure),
+            Self::Shrink(options) => {
+                validate_failure_path(&options.failure)?;
+                crate::shrink::validate_attempt_budget(options.attempts)
+            }
+        }
+    }
+}
+
 #[derive(Debug, Args)]
 pub struct VerifyArgs {
     /// Number of successive seeds to verify.
@@ -60,6 +76,16 @@ pub struct VerifyArgs {
     /// First simulation seed.
     #[arg(long, default_value_t = 42)]
     pub seed: u64,
+}
+
+impl VerifyArgs {
+    fn budget(&self) -> crate::RunConfig {
+        crate::RunConfig {
+            master_seed: self.seed,
+            runs: self.seeds,
+            max_steps: self.steps,
+        }
+    }
 }
 
 #[derive(Debug, Args)]
@@ -87,6 +113,16 @@ pub struct TestArgs {
     /// New output directory; an existing destination is never overwritten.
     #[arg(long, value_name = "DIRECTORY")]
     pub output: Option<PathBuf>,
+}
+
+impl TestArgs {
+    fn budget(&self) -> crate::RunConfig {
+        crate::RunConfig {
+            master_seed: self.seed,
+            runs: self.runs,
+            max_steps: self.steps,
+        }
+    }
 }
 
 #[derive(Debug, Args)]
@@ -143,11 +179,7 @@ fn execute<A: crate::Adapter>(args: RunnerArgs) -> Result<u8, crate::AdapterErro
         RunnerCommand::Verify(options) => {
             let before = current_provenance(&config)?;
 
-            let run_config = crate::RunConfig {
-                master_seed: options.seed,
-                runs: options.seeds,
-                max_steps: options.steps,
-            };
+            let run_config = options.budget();
 
             let verification = crate::verify::<A>(&run_config, &config.target_config)
                 .map_err(|error| crate::AdapterError::new(error.to_string()))?;
@@ -185,11 +217,7 @@ fn execute_test<A: crate::Adapter>(
     options: TestArgs,
 ) -> Result<u8, crate::AdapterError> {
     let before = current_provenance(config)?;
-    let run_config = crate::RunConfig {
-        master_seed: options.seed,
-        runs: options.runs,
-        max_steps: options.steps,
-    };
+    let run_config = options.budget();
 
     let started = host::Stopwatch::start();
     let campaign = crate::explore::<A>(&run_config, &config.target_config)?;
@@ -316,15 +344,19 @@ fn execute_test<A: crate::Adapter>(
     Ok(exit_code)
 }
 
-fn load_requested_failure(
-    path: &std::path::Path,
-) -> Result<crate::FailureBundle, crate::AdapterError> {
+fn validate_failure_path(path: &std::path::Path) -> Result<(), crate::AdapterError> {
     if path.file_name() != Some(std::ffi::OsStr::new("failure.json")) {
         return Err(crate::AdapterError::new(
             "expected a path to a bundle's failure.json",
         ));
     }
+    Ok(())
+}
 
+fn load_requested_failure(
+    path: &std::path::Path,
+) -> Result<crate::FailureBundle, crate::AdapterError> {
+    validate_failure_path(path)?;
     let directory = path
         .parent()
         .ok_or_else(|| crate::AdapterError::new("failure path has no parent directory"))?;

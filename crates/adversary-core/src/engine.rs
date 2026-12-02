@@ -143,13 +143,7 @@ fn execute<A: Adapter>(
     Ok(Outcome::Pass)
 }
 
-/// Explores successive seeds, stopping at the first violation or error.
-///
-/// Clean runs retain summaries and hashes, rather than full traces.
-pub fn explore<A: Adapter>(
-    config: &RunConfig,
-    target_config: &Value,
-) -> Result<CampaignReport, AdapterError> {
+pub(crate) fn validate_campaign_budget(config: &RunConfig) -> Result<(), AdapterError> {
     config.validate()?;
     validate_steps(config.max_steps)?;
 
@@ -166,6 +160,18 @@ pub fn explore<A: Adapter>(
             "campaign step budget must not exceed {MAX_CAMPAIGN_STEPS}"
         )));
     }
+
+    Ok(())
+}
+
+/// Explores successive seeds, stopping at the first violation or error.
+///
+/// Clean runs retain summaries and hashes, rather than full traces.
+pub fn explore<A: Adapter>(
+    config: &RunConfig,
+    target_config: &Value,
+) -> Result<CampaignReport, AdapterError> {
+    validate_campaign_budget(config)?;
 
     let mut campaign = CampaignReport {
         config: config.clone(),

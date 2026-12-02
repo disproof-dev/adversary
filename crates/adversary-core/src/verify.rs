@@ -34,14 +34,7 @@ pub struct VerificationReport {
     pub seeds: Vec<VerifiedSeed>,
 }
 
-/// Verifies every requested seed, including seeds that find violations.
-///
-/// Each seed uses two exploration runs and one exact-action replay.
-/// Checks determinism within one process only.
-pub fn verify<A: Adapter>(
-    config: &RunConfig,
-    target_config: &Value,
-) -> Result<VerificationReport, VerifyError> {
+pub(crate) fn validate_verification_budget(config: &RunConfig) -> Result<(), VerifyError> {
     config.validate()?;
 
     if config.runs > MAX_CAMPAIGN_RUNS || config.max_steps > MAX_STEPS_PER_RUN {
@@ -54,6 +47,19 @@ pub fn verify<A: Adapter>(
     if requested_steps > MAX_CAMPAIGN_STEPS {
         return Err(AdapterError::new("verification total step budget exceeded").into());
     }
+
+    Ok(())
+}
+
+/// Verifies every requested seed, including seeds that find violations.
+///
+/// Each seed uses two exploration runs and one exact-action replay.
+/// Checks determinism within one process only.
+pub fn verify<A: Adapter>(
+    config: &RunConfig,
+    target_config: &Value,
+) -> Result<VerificationReport, VerifyError> {
+    validate_verification_budget(config)?;
 
     let mut result = VerificationReport { seeds: Vec::new() };
 
