@@ -19,13 +19,7 @@ impl AdapterName {
             return Err(AdapterError::new("adapter name 'sessions' is reserved"));
         }
 
-        let bytes = name.as_bytes();
-        if !matches!(bytes.first(), Some(b'a'..=b'z'))
-            || bytes.len() > 64
-            || !bytes[1..]
-                .iter()
-                .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-'))
-        {
+        if !valid_identifier(&name) {
             return Err(AdapterError::new(format!(
                 "invalid adapter name {name:?}; expected a lowercase letter followed by up to 63 lowercase letters, digits, underscores or hyphens"
             )));
@@ -37,6 +31,15 @@ impl AdapterName {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+pub(crate) fn valid_identifier(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    matches!(bytes.first(), Some(b'a'..=b'z'))
+        && bytes.len() <= 64
+        && bytes[1..]
+            .iter()
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-'))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

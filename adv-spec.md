@@ -179,6 +179,8 @@ The config file limit is 1 MiB. Each provenance input has a 16 MiB limit. New de
 
 `properties` is an ordered array. Each ID is unique within its runner. Statements and assumptions are nonblank strings. Each source has a repository-relative path to a tracked file and an optional nonblank anchor for human navigation. The example path is illustrative. Empty assumptions and source lists are valid, including a user-supplied property without an existing written spec. Report its basis in the adapter report. An empty catalog is valid while authoring. A selectable runner must expose at least one implemented check for execution. Preserve stable IDs across wording edits. A new meaning warrants a new ID. Studio labels a property from a historical catalog only when it can match the recorded revision, otherwise it displays the recorded ID.
 
+New default and named runners start with an empty catalog and list it in their provenance inputs. A catalog can be absent on existing runners. The reader limits the file to 1 MiB and validates each source as a regular file in the target checkout and Git index. The existing all-check commands execute the Rust adapter independently of the catalog.
+
 ### Agent defaults · agent.json
 
 ```json

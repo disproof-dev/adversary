@@ -4,6 +4,20 @@ Read this guide and the target repository source. Connect Adversary to the
 actual implementation; do not replace production behavior with a simplified
 model. Keep the coding agent outside simulation execution.
 
+## Choose a runner
+
+Run the wrapper commands from the target Git repository. The default runner
+comes from `adv init`. To create a named runner in the same project, use
+`adv adapter add storage` after initialization.
+
+| | Default runner | Named runner example |
+| --- | --- | --- |
+| Runner directory | `.adv/` | `.adv/adapters/storage/` |
+| Edit within that directory | `src/adapter.rs`, `properties.json`, `adv.json`, `ADAPTER_REPORT.md` | `src/adapter.rs`, `properties.json`, `adv.json`, `ADAPTER_REPORT.md` |
+| Verify after committing the adapter | `adv verify` | `adv verify --adapter storage` |
+
+## Build the adapter
+
 1. Identify the target revision, build instructions, relevant APIs, and
    existing tests. Classify the target as a direct state machine, existing
    simulator, injectable I/O, or unsupported. Record source references.
@@ -21,13 +35,17 @@ model. Keep the coding agent outside simulation execution.
    messages stable identities and apply only legal actions. Model retries
    explicitly. Preserve the target's real transport and storage semantics.
 
-5. Define at least one primary and one supporting correctness property.
-   Give each a stable ID, assumptions, and independent justification.
+5. Define a primary correctness property and any supporting properties you
+   can justify. Declare them in the runner's `properties.json` and implement
+   their checks in Rust.
    Prefer safety properties. A bounded timeout alone is not a bug.
    Add normal-workload tests and a negative checker test.
 
 6. Add the target dependency and list every adapter input that affects
-   execution in adv.json. Update Cargo.lock after manifest changes.
+   execution in `adv.json`. The generated list already includes the catalog,
+   the shared toolchain and engine files, and the starter sources. Add new Rust
+   sources such as `invariants.rs` relative to the configured `adapter_root`.
+   Update Cargo.lock after manifest changes.
    Record all patches, commands, assumptions, and limitations in
    ADAPTER_REPORT.md.
 
@@ -49,15 +67,53 @@ Replace every placeholder before claiming readiness. Report status as
 ready, unsupported, or blocked, supported by actual verification results.
 The runner uses the copy of `adversary-core` bundled in `vendor/adversary-core`.
 Commit that directory with the adapter so verification and replay can identify
-the exact engine source. Build from this directory (`cd .adv` from the target root) so this runner's
-rust-toolchain.toml controls Cargo, including in historical checkouts. Record
+the exact engine source. Run Cargo from the chosen runner directory so the
+shared `.adv/rust-toolchain.toml` applies, including in historical checkouts. Record
 both the original upstream SHA and the later adapter/harness commit in the report.
 After updating the manifest, run `cargo generate-lockfile`, `cargo fetch --locked`,
-and `cargo build --offline --locked` from `.adv`.
+and `cargo build --offline --locked` from the runner directory.
 The wrapper uses offline, locked builds. Its build timeout defaults to 900 seconds
 and runner timeout to 300 seconds; set ADV_BUILD_TIMEOUT_SECS or ADV_TIMEOUT_SECS
 to a positive integer to override. Timeouts are infrastructure errors (exit 2),
 never evidence of a target bug. Direct runner execution has no wrapper watchdog.
+
+## Declare the properties
+
+New scaffolds start with an empty schema 1 catalog. This example describes
+an at-most-once guarantee for a queue. Replace it with properties justified
+by your target.
+
+```json
+{
+  "schema": 1,
+  "properties": [
+    {
+      "id": "at_most_once_apply",
+      "statement": "The consumer applies each operation ID at most once.",
+      "assumptions": ["A retry preserves the operation ID."],
+      "source_refs": [
+        {"path": "docs/queue.md", "anchor": "Delivery guarantees"}
+      ]
+    }
+  ]
+}
+```
+
+Use a unique ID per runner. Start with a lowercase ASCII letter, then use
+lowercase letters, digits, underscores, or hyphens, up to 64 characters total.
+Keep the ID for wording edits. Choose a new ID when the guarantee changes.
+Write nonblank statements and assumptions. Source paths are relative to the
+target Git root and refer to tracked files. An anchor is optional and helps
+the reader find a symbol or section. Empty assumption and source lists are
+valid. For a requirement supplied by the user, record that basis in the
+adapter report.
+
+For a runner created without a catalog, add `properties.json` beside
+`adv.json` and add its path to `adapter_inputs` relative to `adapter_root`.
+That entry is `properties.json` for the standard default layout or
+`adapters/storage/properties.json` for the standard named layout. Today the
+Rust runner executes the checks implemented by the adapter. The catalog
+documents them, and check selection is planned separately.
 
 ## Exploration, replay, and shrinking
 
@@ -98,9 +154,10 @@ Design the adapter for exploration, strict replay, and deletion-based shrinking.
 
 ### Handoff
 
-- Provide exact commands using an explicit --config path for every
-  verify, test, replay, and shrink command.
-- Identify the runner, config, and artifact directory.
+- Provide exact verify, test, replay, and shrink commands and the directory
+  to run them from. Include `--adapter NAME` for a named runner or
+  `--config FILE` for an explicitly configured runner.
+- Identify the runner, catalog, config, and artifact directory.
 - Separate commands actually executed from commands still to run.
 - Report build/tests, determinism, discovery, and shrinking independently.
   Compilation alone does not establish adapter readiness.

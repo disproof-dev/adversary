@@ -7,7 +7,10 @@ use std::{
 
 use serde_json::Value;
 
-use adversary_cli::project::{Project, RunnerSelection};
+use adversary_cli::{
+    catalog::load_catalog,
+    project::{AdapterName, Project, RunnerSelection},
+};
 use adversary_core::host::TemporaryDirectory;
 
 #[path = "../../adversary-core/src/host/test_git.rs"]
@@ -45,6 +48,7 @@ fn scaffold_snapshot(root: &Path) -> BTreeMap<String, Vec<u8>> {
     [
         "Cargo.toml",
         "adv.json",
+        "properties.json",
         "rust-toolchain.toml",
         ".gitignore",
         "src/main.rs",
@@ -93,18 +97,22 @@ fn init_creates_scaffold_and_refuses_to_overwrite_it() {
     assert_eq!(config["schema"], 1);
     assert_eq!(config["target_root"], "..");
     assert_eq!(config["lockfile"], "Cargo.lock");
-    assert!(
-        config["adapter_inputs"]
-            .as_array()
-            .unwrap()
-            .contains(&Value::from("vendor/adversary-core/src/lib.rs"))
-    );
+    let inputs = config["adapter_inputs"].as_array().unwrap();
+    for input in ["vendor/adversary-core/src/lib.rs", "properties.json"] {
+        assert!(inputs.contains(&Value::from(input)), "missing {input}");
+    }
 
     let manifest = String::from_utf8(snapshot["Cargo.toml"].clone()).unwrap();
 
     assert!(manifest.contains("path = \"vendor/adversary-core\""));
     assert!(manifest.contains("[workspace]"));
     assert!(manifest.contains("publish = false"));
+    let runner = RunnerSelection::Config(destination.join("adv.json"))
+        .resolve(directory.path())
+        .unwrap();
+    let catalog = load_catalog(&runner).unwrap().unwrap();
+    assert_eq!(catalog.schema, 1);
+    assert!(catalog.properties.is_empty());
     assert_eq!(
         snapshot["vendor/adversary-core/Cargo.toml.orig"],
         include_bytes!("../../adversary-core/Cargo.toml"),
@@ -437,6 +445,7 @@ fn adapter_add_is_atomic_and_builds_with_shared_setup() {
         ".gitignore",
         "src/main.rs",
         "src/adapter.rs",
+        "properties.json",
     ];
     let snapshot = || files.map(|file| fs::read(named.join(file)).unwrap());
     let original = snapshot();
@@ -447,6 +456,7 @@ fn adapter_add_is_atomic_and_builds_with_shared_setup() {
     for input in [
         "adapters/storage/Cargo.toml",
         "adapters/storage/adv.json",
+        "adapters/storage/properties.json",
         "adapters/storage/src/main.rs",
         "adapters/storage/src/adapter.rs",
         "rust-toolchain.toml",
@@ -455,6 +465,29 @@ fn adapter_add_is_atomic_and_builds_with_shared_setup() {
     ] {
         assert!(inputs.contains(&Value::from(input)), "missing {input}");
     }
+    let default: Value =
+        serde_json::from_slice(&fs::read(shared.join("adv.json")).unwrap()).unwrap();
+    let vendor_inputs = |config: &Value| {
+        config["adapter_inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|path| path.starts_with("vendor/adversary-core/"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(vendor_inputs(&config), vendor_inputs(&default));
+    let runner = RunnerSelection::Named(AdapterName::parse("storage".into()).unwrap())
+        .resolve(&nested)
+        .unwrap();
+    assert!(
+        load_catalog(&runner)
+            .unwrap()
+            .unwrap()
+            .properties
+            .is_empty()
+    );
     let retry = adv(&root, &["adapter", "add", "storage"]);
     assert_code(&retry, 2);
     assert!(String::from_utf8_lossy(&retry.stderr).contains("storage already exists"));
@@ -498,6 +531,19 @@ fn generated_runner_builds_and_reports_unimplemented_adapter() {
     let directory = test_directory();
 
     assert_code(&initialize(directory.path()), 0);
+    // Recreate the catalog-free layout emitted by older CLI versions.
+    let config = directory.path().join(".adv/adv.json");
+    let mut legacy: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    legacy["adapter_inputs"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|entry| entry != "properties.json");
+    fs::write(&config, serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
+    fs::remove_file(directory.path().join(".adv/properties.json")).unwrap();
+    let runner = RunnerSelection::Config(config)
+        .resolve(directory.path())
+        .unwrap();
+    assert!(load_catalog(&runner).unwrap().is_none());
 
     // Use the dependency versions already resolved by this workspace.
     // Cargo may need to adapt the package entries for the standalone runner.

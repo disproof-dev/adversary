@@ -20,6 +20,10 @@ const RUNNER_FILES: &[(&str, &[u8])] = &[
         "ADAPTER_REPORT.md",
         include_bytes!("../templates/ADAPTER_REPORT.md"),
     ),
+    (
+        "properties.json",
+        include_bytes!("../templates/properties.json"),
+    ),
     (".gitignore", b"/target/\n"),
 ];
 
@@ -64,7 +68,13 @@ pub fn add_adapter(project: &Project, name: &AdapterName) -> Result<PathBuf, Ada
 fn prepare(stage: &Path, shared: &Path, name: &AdapterName) -> Result<(), AdapterError> {
     let mut adapter_inputs = vendor_inputs(shared)?;
     adapter_inputs.push("rust-toolchain.toml".into());
-    for file in ["Cargo.toml", "adv.json", "src/main.rs", "src/adapter.rs"] {
+    for file in [
+        "Cargo.toml",
+        "adv.json",
+        "properties.json",
+        "src/main.rs",
+        "src/adapter.rs",
+    ] {
         adapter_inputs.push(format!("adapters/{}/{file}", name.as_str()));
     }
     adapter_inputs.sort_unstable();

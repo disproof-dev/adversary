@@ -163,6 +163,26 @@ pub fn git_worktree_root(directory: &Path) -> Result<PathBuf, AdapterError> {
     canonicalize(Path::new(root)).map_err(|error| io_error("cannot locate Git root", error))
 }
 
+#[cfg(feature = "cli-host")]
+pub fn git_tracks_regular_file(root: &Path, path: &str) -> Result<bool, AdapterError> {
+    let entries = git(
+        root,
+        &[
+            "--literal-pathspecs",
+            "ls-files",
+            "--stage",
+            "-z",
+            "--",
+            path,
+        ],
+    )?;
+    Ok(entries.split_terminator('\0').any(|entry| {
+        entry.split_once('\t').is_some_and(|(header, name)| {
+            name == path && matches!(header.split(' ').next(), Some("100644" | "100755"))
+        })
+    }))
+}
+
 pub(crate) struct Stopwatch(Instant);
 
 impl Stopwatch {

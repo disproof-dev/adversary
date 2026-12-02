@@ -1,5 +1,6 @@
 //! Host operations shared by Adversary's command line and other clients.
 
+pub mod catalog;
 pub mod execute;
 pub mod project;
 pub mod request;
