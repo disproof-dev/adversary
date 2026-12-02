@@ -122,13 +122,15 @@ Esc before execution exits the form without starting a run. Ctrl-C during execut
 
 The host SDK exposes discovery, capability inspection, request resolution, validation, execution and artifact inspection. Use a discriminated request with a runner reference and one command-specific option set from §4. Execution emits progress events and one terminal result with status, exit code, artifact location when published, and diagnostic when available. The TUI and first-party harness call this path. External agents can use CLI JSON and the filesystem contract. A direct target runner continues to use the generic core entry point.
 
-The proposed runner-level capability query is `adv-runner describe --config FILE`. On success it returns a single object of this shape on stdout and exits 0. The example IDs are project-defined. Keys, schema version and boolean types are fixed.
+The runner-level capability query is `adv-runner describe --config FILE`. On success it returns a single object of this shape on stdout and exits 0. The example IDs are project-defined and illustrate the planned selection and recording capabilities. Keys, schema version and boolean types are fixed.
 
 ```json
 {"schema":1,"command":"describe","named_checks":true,"property_ids":["at_most_once_apply","fifo_delivery"],"workload_recording":true,"read_failure_schemas":[1,2],"write_failure_schema":2}
 ```
 
 Description evaluates static capability metadata without creating simulation state. A new opaque runner returns `named_checks:false` and `property_ids:null`. Enumerable IDs must be unique and in dispatch order. An old binary can lack the query entirely. Cache a description only for the captured runner identity. Revalidate against the built runner at execution if identity changed since the form opened. Preserve the user's selections where valid and require a new review if the resolved scope changed.
+
+The current Rust runner describes opaque All, `workload_recording:false`, and failure schema 1 for reads and writes. The host SDK falls back to opaque All for the recognized legacy unknown-command diagnostic. It reports other nonzero exits and invalid descriptions as errors.
 
 The catalog describes intent. A named-check-capable runner exposes the ordered IDs it actually implements and a way to execute a resolved subset. Derive both enumeration and dispatch from the same ordered registry. Validate catalog and implemented IDs before executing a named-check-capable runner. The adapter's ordinary all-check entry point and subset entry point share check implementations. For a legacy runner expose All only, even if an author has drafted a catalog beside it. Capability inspection of unknown runner code is an execution operation. Studio reads artifacts without building or invoking a runner.
 

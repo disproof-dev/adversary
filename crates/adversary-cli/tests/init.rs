@@ -8,6 +8,7 @@ use std::{
 use serde_json::Value;
 
 use adversary_cli::{
+    capabilities::{RunnerCapabilities, inspect_runner},
     catalog::load_catalog,
     project::{AdapterName, Project, RunnerSelection},
 };
@@ -596,6 +597,12 @@ fn generated_runner_builds_and_reports_unimplemented_adapter() {
     git(&["init", "--template="]);
     git(&["add", "."]);
     test_git::commit(directory.path(), "Generated adapter scaffold");
+
+    let inspected = inspect_runner(&runner).unwrap();
+    assert_eq!(
+        inspected.capabilities(),
+        &RunnerCapabilities::Described(adversary_core::description::RunnerDescription::current())
+    );
 
     let output = adv_command(&directory.path().join(".adv/src"))
         .env_remove("RUSTUP_TOOLCHAIN")

@@ -315,6 +315,28 @@ pub fn generate_runner_lockfile(directory: &Path) -> Result<process::Output, Ada
 }
 
 #[cfg(feature = "cli-host")]
+pub fn describe_runner(
+    executable: &Path,
+    working_dir: &Path,
+    config: &Path,
+    expected_source: &str,
+    timeout: std::time::Duration,
+) -> Result<process::Output, AdapterError> {
+    watchdog::bounded_output(
+        process::Command::new(executable)
+            .current_dir(working_dir)
+            .args(["describe", "--config"])
+            .arg(config)
+            .env("ADVERSARY_EXPECTED_SOURCE", expected_source)
+            .env("NO_COLOR", "1")
+            .env("CLICOLOR_FORCE", "0"),
+        timeout,
+        "runner description",
+        1024 * 1024,
+    )
+}
+
+#[cfg(feature = "cli-host")]
 pub fn run_runner(
     executable: &Path,
     working_dir: &Path,

@@ -39,6 +39,38 @@ pub(super) fn output(
     limit: Duration,
     label: &str,
 ) -> Result<std::process::Output, AdapterError> {
+    capture(command, limit, label, |path| std::fs::read(path))
+}
+
+pub(super) fn bounded_output(
+    command: &mut Command,
+    limit: Duration,
+    label: &str,
+    max_bytes: u32,
+) -> Result<std::process::Output, AdapterError> {
+    use std::io::{self, Read};
+
+    let max_bytes = u64::from(max_bytes);
+    capture(command, limit, label, |path| {
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)?
+            .take(max_bytes + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > max_bytes {
+            return Err(io::Error::other(format!(
+                "{label} output exceeds {max_bytes} bytes"
+            )));
+        }
+        Ok(bytes)
+    })
+}
+
+fn capture(
+    command: &mut Command,
+    limit: Duration,
+    label: &str,
+    read: impl Fn(&std::path::Path) -> std::io::Result<Vec<u8>>,
+) -> Result<std::process::Output, AdapterError> {
     use std::{fs, process::Stdio};
     let convert = |error: std::io::Error| AdapterError::new(error.to_string());
     let scratch = super::TemporaryDirectory::new("adv-build").map_err(convert)?;
@@ -51,13 +83,13 @@ pub(super) fn output(
     if result.is_err() {
         eprint!(
             "{}",
-            String::from_utf8_lossy(&fs::read(&stderr).unwrap_or_default())
+            String::from_utf8_lossy(&read(&stderr).unwrap_or_default())
         );
     }
     Ok(std::process::Output {
         status: result?,
-        stdout: fs::read(stdout).map_err(convert)?,
-        stderr: fs::read(stderr).map_err(convert)?,
+        stdout: read(&stdout).map_err(convert)?,
+        stderr: read(&stderr).map_err(convert)?,
     })
 }
 

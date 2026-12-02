@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use adversary_core::{AdapterError, ResolvedConfig, host, load_config};
+use adversary_core::{AdapterError, Provenance, ResolvedConfig, host, load_config};
 
-use crate::request::RunRequest;
+use crate::{project::RunnerRef, request::RunRequest};
 
 /// The exit classification available from both current and legacy runners.
 /// The runner writes its full report directly to stdout.
@@ -24,9 +24,41 @@ impl RunExit {
 }
 
 pub fn execute(request: &RunRequest) -> Result<RunExit, AdapterError> {
-    let runner = request.runner();
-    let config_path = runner.config_path();
     let timeouts = host::RunnerTimeouts::from_environment()?;
+    let built = build(request.runner(), &timeouts)?;
+    run_built(request, &built, &timeouts)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RunnerIdentity {
+    pub config_path: PathBuf,
+    pub config: ResolvedConfig,
+    pub source: Provenance,
+}
+
+pub(crate) struct BuiltRunner {
+    pub executable: PathBuf,
+    pub identity: RunnerIdentity,
+    pub source_snapshot: String,
+}
+
+impl BuiltRunner {
+    pub fn ensure_identity(&self) -> Result<(), AdapterError> {
+        let config = load_config(&self.identity.config_path)?;
+        if config != self.identity.config || source_provenance(&config)? != self.identity.source {
+            return Err(AdapterError::new(
+                "configuration or source inputs changed during runner inspection",
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn build(
+    runner: &RunnerRef,
+    timeouts: &host::RunnerTimeouts,
+) -> Result<BuiltRunner, AdapterError> {
+    let config_path = runner.config_path();
     let config = load_config(config_path)?;
     if &config != runner.config() {
         return Err(AdapterError::new(
@@ -37,7 +69,7 @@ pub fn execute(request: &RunRequest) -> Result<RunExit, AdapterError> {
     let manifest = host::canonicalize(&config.runner_manifest)
         .map_err(|error| AdapterError::new(format!("cannot locate runner manifest: {error}")))?;
     let build = host::build_runner(&manifest, timeouts.build)?;
-    host::write_stderr(&build.stderr)?;
+    let mut diagnostics = build.stderr;
 
     let messages =
         String::from_utf8(build.stdout).map_err(|error| AdapterError::new(error.to_string()))?;
@@ -49,7 +81,8 @@ pub fn execute(request: &RunRequest) -> Result<RunExit, AdapterError> {
             Ok(message) => message,
             Err(_) => {
                 // Other build tools can emit non-JSON output.
-                host::print_stderr(format_args!("{line}\n"));
+                diagnostics.extend_from_slice(line.as_bytes());
+                diagnostics.push(b'\n');
                 continue;
             }
         };
@@ -57,7 +90,7 @@ pub fn execute(request: &RunRequest) -> Result<RunExit, AdapterError> {
         if message["reason"] == "compiler-message"
             && let Some(rendered) = message["message"]["rendered"].as_str()
         {
-            host::print_stderr(format_args!("{rendered}"));
+            diagnostics.extend_from_slice(rendered.as_bytes());
         }
 
         if message["reason"] != "compiler-artifact" {
@@ -86,10 +119,12 @@ pub fn execute(request: &RunRequest) -> Result<RunExit, AdapterError> {
 
     if !build.status.success() {
         return Err(AdapterError::new(format!(
-            "runner build failed: {}",
-            build.status
+            "runner build failed: {}\n{}",
+            build.status,
+            String::from_utf8_lossy(&diagnostics).trim_end()
         )));
     }
+    host::write_stderr(&diagnostics)?;
 
     if executables.len() != 1 {
         return Err(AdapterError::new(
@@ -113,11 +148,27 @@ pub fn execute(request: &RunRequest) -> Result<RunExit, AdapterError> {
     let expected_source =
         serde_json::to_string(&before).map_err(|error| AdapterError::new(error.to_string()))?;
 
+    Ok(BuiltRunner {
+        executable,
+        identity: RunnerIdentity {
+            config_path: config_path.to_owned(),
+            config,
+            source: before,
+        },
+        source_snapshot: expected_source,
+    })
+}
+
+pub(crate) fn run_built(
+    request: &RunRequest,
+    built: &BuiltRunner,
+    timeouts: &host::RunnerTimeouts,
+) -> Result<RunExit, AdapterError> {
     let code = host::run_runner(
-        &executable,
-        &runner.working_dir,
+        &built.executable,
+        &request.runner().working_dir,
         &request.runner_arguments(),
-        &expected_source,
+        &built.source_snapshot,
         timeouts.run,
     )?;
 

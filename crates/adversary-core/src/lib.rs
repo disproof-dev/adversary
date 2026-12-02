@@ -5,6 +5,7 @@ pub mod artifact;
 pub mod canonical;
 pub mod cli;
 pub mod config;
+pub mod description;
 pub mod engine;
 pub mod host;
 pub mod provenance;

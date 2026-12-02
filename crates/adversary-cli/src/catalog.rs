@@ -7,10 +7,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use adversary_core::host;
+use adversary_core::{config::valid_identifier, host};
 use serde::{Deserialize, Deserializer};
 
-use crate::project::{RunnerRef, valid_identifier};
+use crate::project::RunnerRef;
 
 const CATALOG_SCHEMA: u32 = 1;
 const MAX_CATALOG_BYTES: u64 = 1024 * 1024;

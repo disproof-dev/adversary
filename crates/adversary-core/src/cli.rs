@@ -21,7 +21,16 @@ pub struct RunnerArgs {
     pub config: PathBuf,
 
     #[command(subcommand)]
-    pub command: RunnerCommand,
+    pub command: RunnerEntry,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RunnerEntry {
+    /// Print static runner capabilities as JSON.
+    Describe,
+
+    #[command(flatten)]
+    Run(RunnerCommand),
 }
 
 #[derive(Debug, Subcommand)]
@@ -175,7 +184,17 @@ pub fn run<A: crate::Adapter>() -> std::process::ExitCode {
 
 fn execute<A: crate::Adapter>(args: RunnerArgs) -> Result<u8, crate::AdapterError> {
     let config = crate::load_config(&args.config)?;
-    match args.command {
+    let command = match args.command {
+        RunnerEntry::Run(command) => command,
+        RunnerEntry::Describe => {
+            if host::expected_source()?.is_some() {
+                current_provenance(&config)?;
+            }
+            host::write_json(&crate::description::RunnerDescription::current())?;
+            return Ok(0);
+        }
+    };
+    match command {
         RunnerCommand::Verify(options) => {
             let before = current_provenance(&config)?;
 
@@ -568,7 +587,7 @@ mod tests {
 
         assert_eq!(parsed.config, PathBuf::from(".adv/adv.json"));
 
-        let RunnerCommand::Test(args) = parsed.command else {
+        let RunnerEntry::Run(RunnerCommand::Test(args)) = parsed.command else {
             panic!("expected test command");
         };
 
@@ -583,7 +602,7 @@ mod tests {
     fn verify_and_shrink_have_expected_defaults() {
         let parsed = RunnerArgs::try_parse_from(["adv-runner", "verify"]).unwrap();
 
-        let RunnerCommand::Verify(args) = parsed.command else {
+        let RunnerEntry::Run(RunnerCommand::Verify(args)) = parsed.command else {
             panic!("expected verify command");
         };
 
@@ -594,7 +613,7 @@ mod tests {
         let parsed =
             RunnerArgs::try_parse_from(["adv-runner", "shrink", "saved/failure.json"]).unwrap();
 
-        let RunnerCommand::Shrink(args) = parsed.command else {
+        let RunnerEntry::Run(RunnerCommand::Shrink(args)) = parsed.command else {
             panic!("expected shrink command");
         };
 
@@ -631,7 +650,7 @@ mod tests {
             RunnerArgs::try_parse_from(["adv-runner", "replay", "saved results/failure.json"])
                 .unwrap();
 
-        let RunnerCommand::Replay(args) = parsed.command else {
+        let RunnerEntry::Run(RunnerCommand::Replay(args)) = parsed.command else {
             panic!("expected replay command");
         };
 
@@ -650,7 +669,7 @@ mod tests {
 
         assert_eq!(parsed.config, PathBuf::from("custom/adv.json"));
 
-        let RunnerCommand::Replay(args) = parsed.command else {
+        let RunnerEntry::Run(RunnerCommand::Replay(args)) = parsed.command else {
             panic!("expected replay command");
         };
 

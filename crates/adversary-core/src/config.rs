@@ -13,6 +13,16 @@ use crate::{AdapterError, host};
 pub const CONFIG_SCHEMA: u32 = 1;
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
+/// Grammar shared by runner names and property IDs.
+pub fn valid_identifier(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    matches!(bytes.first(), Some(b'a'..=b'z'))
+        && bytes.len() <= 64
+        && bytes[1..]
+            .iter()
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-'))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunnerConfig {

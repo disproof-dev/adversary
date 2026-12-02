@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use adversary_core::{AdapterError, ResolvedConfig, host, load_config};
+use adversary_core::{AdapterError, ResolvedConfig, config::valid_identifier, host, load_config};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AdapterName(String);
@@ -31,15 +31,6 @@ impl AdapterName {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-}
-
-pub(crate) fn valid_identifier(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    matches!(bytes.first(), Some(b'a'..=b'z'))
-        && bytes.len() <= 64
-        && bytes[1..]
-            .iter()
-            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-'))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +101,10 @@ impl RunnerRef {
 
     pub fn config(&self) -> &ResolvedConfig {
         &self.config
+    }
+
+    pub(crate) fn refresh(&self) -> Result<Self, AdapterError> {
+        Self::load(&self.working_dir, &self.config_path, &self.working_dir)
     }
 }
 
