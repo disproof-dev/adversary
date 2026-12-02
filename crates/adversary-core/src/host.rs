@@ -21,7 +21,7 @@ pub(crate) mod test_git;
 mod watchdog;
 
 #[cfg(feature = "cli-host")]
-pub use scaffold::initialize as initialize_scaffold;
+pub use scaffold::{initialize as initialize_scaffold, publish_scaffold};
 
 pub fn arguments() -> env::ArgsOs {
     env::args_os()
@@ -276,6 +276,21 @@ pub fn build_runner(
                 "--message-format=json",
             ]),
         timeout,
+        "runner build",
+    )
+}
+
+#[cfg(feature = "cli-host")]
+pub fn generate_runner_lockfile(directory: &Path) -> Result<process::Output, AdapterError> {
+    let timeout = watchdog::limit("ADV_BUILD_TIMEOUT_SECS", 900)?;
+    watchdog::output(
+        process::Command::new("cargo")
+            .current_dir(directory)
+            .args(["generate-lockfile", "--offline"])
+            .env_remove("RUSTUP_TOOLCHAIN")
+            .env("RUSTUP_AUTO_INSTALL", "0"),
+        timeout,
+        "runner lockfile generation",
     )
 }
 

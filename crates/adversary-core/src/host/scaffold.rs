@@ -9,25 +9,43 @@ use crate::AdapterError;
 pub fn initialize(path: &Path, bundle: &[u8]) -> Result<PathBuf, AdapterError> {
     let target = resolve_target(path)?;
     let destination = target.join(".adv");
-    match fs::symlink_metadata(&destination) {
-        Ok(_) => return Err(already_exists(&destination)),
+    publish_scaffold(&destination, |temporary| {
+        unpack(temporary, bundle).map_err(|error| AdapterError::new(error.to_string()))
+    })?;
+    Ok(target)
+}
+
+/// Prepares a scaffold in a sibling directory and publishes it without replacement.
+pub fn publish_scaffold(
+    destination: &Path,
+    prepare: impl FnOnce(&Path) -> Result<(), AdapterError>,
+) -> Result<(), AdapterError> {
+    match fs::symlink_metadata(destination) {
+        Ok(_) => return Err(already_exists(destination)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(init_error(&destination, error)),
+        Err(error) => return Err(init_error(destination, error)),
     }
 
-    let temporary = super::temporary_directory(&target, ".adv-init")
-        .map_err(|error| init_error(&destination, error))?;
-    let result = unpack(&temporary, bundle).and_then(|()| publish(&temporary, &destination));
+    let parent = destination
+        .parent()
+        .ok_or_else(|| AdapterError::new("scaffold destination has no parent"))?;
+    let temporary = super::temporary_directory(parent, ".adv-stage")
+        .map_err(|error| init_error(destination, error))?;
+    let result = prepare(&temporary)
+        .map_err(|error| init_error(destination, error))
+        .and_then(|()| {
+            publish(&temporary, destination).map_err(|error| {
+                if error.kind() == io::ErrorKind::AlreadyExists
+                    || fs::symlink_metadata(destination).is_ok()
+                {
+                    already_exists(destination)
+                } else {
+                    init_error(destination, error)
+                }
+            })
+        });
 
-    if let Err(error) = result {
-        let message = if error.kind() == io::ErrorKind::AlreadyExists
-            || fs::symlink_metadata(&destination).is_ok()
-        {
-            already_exists(&destination)
-        } else {
-            init_error(&destination, error)
-        };
-
+    if let Err(message) = result {
         if let Err(cleanup) = fs::remove_dir_all(&temporary) {
             return Err(AdapterError::new(format!(
                 "{message} Temporary files remain at {}: {cleanup}",
@@ -36,7 +54,7 @@ pub fn initialize(path: &Path, bundle: &[u8]) -> Result<PathBuf, AdapterError> {
         }
         return Err(message);
     }
-    Ok(target)
+    Ok(())
 }
 
 fn unpack(directory: &Path, bundle: &[u8]) -> io::Result<()> {
@@ -102,7 +120,7 @@ fn resolve_target(path: &Path) -> Result<PathBuf, AdapterError> {
 
 fn already_exists(destination: &Path) -> AdapterError {
     AdapterError::new(format!(
-        "{} already exists. Use a different target directory to create a new scaffold.",
+        "{} already exists. Choose a different destination.",
         destination.display()
     ))
 }

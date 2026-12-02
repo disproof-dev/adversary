@@ -70,6 +70,8 @@ The default runner works on its own. Named packages share the guide, toolchain a
 
 Each scaffolded runner is an independent Cargo workspace with one binary and its own lockfile. The named runner's dependency points to `../../vendor/adversary-core`. Generate a named runner in a sibling temporary directory and publish it once complete, with the same no-overwrite behavior as init. A second init preserves existing work. Legacy default artifact roots and explicit config paths continue to resolve from their actual configs.
 
+`adv adapter add NAME` finds the Git root from the invocation directory and uses the shared files created by `adv init`. It generates the named runner's lockfile offline using the shared toolchain before publishing. The default runner can still be unfinished and does not need a lockfile. If the pinned toolchain or dependency cache is missing, report how to prepare them and leave the name available for retry. On success, print the adapter source path and the named verify command.
+
 ## 4. CLI and terminal state machine
 
 Dispatch on the arguments the user **supplied**, before applying parser defaults. Interactive means both stdin and stdout are terminals, CI mode is inactive, and the user has not supplied `--non-interactive`. For this contract, a nonempty `CI` environment value other than `0` or `false` (case-insensitive) activates CI mode.

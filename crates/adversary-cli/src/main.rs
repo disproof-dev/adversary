@@ -4,8 +4,9 @@ use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 
 use adversary_cli::{
     execute::execute,
-    project::RunnerSelection,
+    project::{AdapterName, Project, RunnerSelection},
     request::{RunRequest, RunnerCommand},
+    scaffold::add_adapter,
 };
 use adversary_core::{AdapterError, host};
 use clap::builder::styling::{AnsiColor, Styles};
@@ -34,8 +35,21 @@ enum Commands {
     /// Create a local adapter scaffold.
     Init(InitArgs),
 
+    /// Manage named adapter scaffolds.
+    #[command(subcommand)]
+    Adapter(AdapterCommand),
+
     #[command(flatten)]
     Run(RunnerCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum AdapterCommand {
+    /// Create a named adapter in the current project.
+    Add {
+        #[arg(value_name = "NAME")]
+        name: String,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -61,7 +75,7 @@ fn cli_command() -> clap::Command {
         .styles(styles)
         .mut_subcommands(|command| match command.get_name() {
             "init" => command.override_usage("adv init [PATH]"),
-            _ => command
+            "verify" | "test" | "replay" | "shrink" => command
                 .arg(
                     Arg::new("runner_config")
                         .long("config")
@@ -75,6 +89,7 @@ fn cli_command() -> clap::Command {
                         .value_name("NAME")
                         .help("Use a named runner in .adv/adapters/"),
                 ),
+            _ => command,
         })
 }
 
@@ -88,6 +103,24 @@ fn main() -> ExitCode {
         .map_err(|error| AdapterError::new(error.to_string()))
         .and_then(|cli| match cli.command {
             Commands::Init(options) => initialize(&options, cli.config.is_some()),
+            Commands::Adapter(AdapterCommand::Add { name }) => {
+                if cli.config.is_some() {
+                    return Err(AdapterError::new(
+                        "adapter add uses the current project. Use adv adapter add NAME without --config.",
+                    ));
+                }
+                let name = AdapterName::parse(name)?;
+                let project = Project::discover(&current_directory()?)?;
+                let destination = add_adapter(&project, &name)?;
+                host::print_terminal_stdout(format_args!(
+                    "{} {}/\nAdapter: {}\nAfter implementing it, run `adv verify --adapter {}`.\n",
+                    "Created".style(Style::new().green().bold()),
+                    destination.display(),
+                    destination.join("src/adapter.rs").display(),
+                    name.as_str(),
+                ));
+                Ok(0)
+            }
             Commands::Run(command) => {
                 let (_, options) = matches.subcommand().expect("parsed runner command");
                 let config = options
@@ -96,10 +129,7 @@ fn main() -> ExitCode {
                     .or(cli.config);
                 let name = options.get_one::<String>("adapter").cloned();
                 let selection = RunnerSelection::from_options(config, name)?;
-                let invocation_dir = std::env::current_dir().map_err(|error| {
-                    AdapterError::new(format!("cannot find current directory: {error}"))
-                })?;
-                let request = RunRequest::new(&invocation_dir, &selection, command)?;
+                let request = RunRequest::new(&current_directory()?, &selection, command)?;
                 Ok(execute(&request)?.code())
             }
         });
@@ -112,6 +142,11 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+fn current_directory() -> Result<PathBuf, AdapterError> {
+    std::env::current_dir()
+        .map_err(|error| AdapterError::new(format!("cannot find current directory: {error}")))
 }
 
 fn initialize(options: &InitArgs, config_before_command: bool) -> Result<u8, AdapterError> {

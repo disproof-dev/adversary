@@ -325,6 +325,175 @@ fn direct_runner_selection_rejects_bad_inputs_before_building() {
 }
 
 #[test]
+fn adapter_add_requires_shared_setup_and_a_valid_name() {
+    let directory = test_directory();
+    let root = directory.path();
+    assert_code(
+        &Command::new("git")
+            .current_dir(root)
+            .arg("init")
+            .output()
+            .unwrap(),
+        0,
+    );
+    for (arguments, message) in [
+        (&["adapter", "add", "storage"][..], "Run `adv init`"),
+        (
+            &["adapter", "add", "../storage"][..],
+            "invalid adapter name",
+        ),
+        (&["adapter", "add", "default"][..], "is reserved"),
+        (
+            &["--config", "custom.json", "adapter", "add", "storage"][..],
+            "without --config",
+        ),
+    ] {
+        let output = adv(root, arguments);
+        assert_code(&output, 2);
+        assert!(String::from_utf8_lossy(&output.stderr).contains(message));
+        assert!(!root.join(".adv").exists());
+    }
+}
+
+#[test]
+fn adapter_add_is_atomic_and_builds_with_shared_setup() {
+    use std::process::Stdio;
+
+    let directory = test_directory();
+    let root = directory.path().join("target with spaces");
+    let nested = root.join("source directory");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("README.md"), b"tracked invocation directory\n").unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_code(&output, 0);
+        output
+    };
+    git(&["init", "--template="]);
+    assert_code(&initialize(&root), 0);
+    let shared = root.join(".adv");
+    let adapters = shared.join("adapters");
+    let named = adapters.join("storage");
+    let default_lock = shared.join("Cargo.lock");
+    // A previously initialized project only ignores its own target directory.
+    fs::write(shared.join(".gitignore"), b"/target/\n/artifacts/\n").unwrap();
+    fs::write(
+        shared.join("src/adapter.rs"),
+        b"compile_error!(\"This default runner is unfinished.\");\n",
+    )
+    .unwrap();
+    assert!(!default_lock.exists());
+
+    let cold_cache = adv_command(&nested)
+        .env("CARGO_HOME", directory.path().join("empty cargo cache"))
+        .args(["adapter", "add", "storage"])
+        .output()
+        .unwrap();
+    assert_code(&cold_cache, 2);
+    let error = String::from_utf8_lossy(&cold_cache.stderr);
+    assert!(error.contains("could not generate Cargo.lock offline"));
+    assert!(error.contains("cargo fetch"));
+    assert!(!named.exists());
+    assert_eq!(fs::read_dir(&adapters).unwrap().count(), 0);
+
+    let start = || {
+        adv_command(&nested)
+            .args(["adapter", "add", "storage"])
+            .stderr(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let one = start();
+    let two = start();
+    let one = one.wait_with_output().unwrap();
+    let two = two.wait_with_output().unwrap();
+    let (success, collision) = if one.status.success() {
+        (one, two)
+    } else {
+        (two, one)
+    };
+    assert_code(&success, 0);
+    assert_code(&collision, 2);
+    assert!(String::from_utf8_lossy(&collision.stderr).contains("storage already exists"));
+    let success = String::from_utf8_lossy(&success.stdout);
+    assert!(success.contains(&named.display().to_string()));
+    assert!(success.contains("src/adapter.rs"));
+    assert!(success.contains("adv verify --adapter storage"));
+    assert_eq!(fs::read_dir(&adapters).unwrap().count(), 1);
+    assert!(!default_lock.exists());
+    assert!(!named.join("vendor").exists());
+    assert!(!named.join("rust-toolchain.toml").exists());
+
+    let files = [
+        "Cargo.lock",
+        "Cargo.toml",
+        "adv.json",
+        "ADAPTER_REPORT.md",
+        ".gitignore",
+        "src/main.rs",
+        "src/adapter.rs",
+    ];
+    let snapshot = || files.map(|file| fs::read(named.join(file)).unwrap());
+    let original = snapshot();
+    assert!(!original[0].is_empty());
+    let config: Value = serde_json::from_slice(&original[2]).unwrap();
+    assert_eq!(config["artifacts_dir"], "../../artifacts/storage");
+    let inputs = config["adapter_inputs"].as_array().unwrap();
+    for input in [
+        "adapters/storage/Cargo.toml",
+        "adapters/storage/adv.json",
+        "adapters/storage/src/main.rs",
+        "adapters/storage/src/adapter.rs",
+        "rust-toolchain.toml",
+        "vendor/adversary-core/Cargo.toml",
+        "vendor/adversary-core/src/lib.rs",
+    ] {
+        assert!(inputs.contains(&Value::from(input)), "missing {input}");
+    }
+    let retry = adv(&root, &["adapter", "add", "storage"]);
+    assert_code(&retry, 2);
+    assert!(String::from_utf8_lossy(&retry.stderr).contains("storage already exists"));
+    assert_eq!(snapshot(), original);
+
+    git(&["add", "."]);
+    test_git::commit(&root, "Track the default and named scaffolds");
+    let verification = adv(&nested, &["verify", "--adapter", "storage"]);
+    assert_code(&verification, 2);
+    assert!(String::from_utf8_lossy(&verification.stderr).contains("adapter not implemented"));
+    let campaign = adv(
+        &nested,
+        &[
+            "test",
+            "--adapter",
+            "storage",
+            "--runs",
+            "1",
+            "--steps",
+            "1",
+        ],
+    );
+    assert_code(&campaign, 2);
+    let report: Value = serde_json::from_slice(&campaign.stdout).unwrap();
+    assert_eq!(report["status"], "infra_error");
+    let output = Path::new(report["output"].as_str().unwrap());
+    assert_eq!(
+        output.parent().unwrap().canonicalize().unwrap(),
+        shared.join("artifacts/storage").canonicalize().unwrap(),
+    );
+    assert!(output.join("summary.json").is_file());
+    assert!(
+        git(&["status", "--porcelain=v1", "--untracked-files=all"])
+            .stdout
+            .is_empty()
+    );
+}
+
+#[test]
 fn generated_runner_builds_and_reports_unimplemented_adapter() {
     let directory = test_directory();
 

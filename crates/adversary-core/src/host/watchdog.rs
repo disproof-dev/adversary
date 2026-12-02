@@ -37,6 +37,7 @@ pub(super) fn spawn(command: &mut Command) -> Result<Child, AdapterError> {
 pub(super) fn output(
     command: &mut Command,
     limit: Duration,
+    label: &str,
 ) -> Result<std::process::Output, AdapterError> {
     use std::{fs, process::Stdio};
     let convert = |error: std::io::Error| AdapterError::new(error.to_string());
@@ -46,7 +47,7 @@ pub(super) fn output(
     command.stdout(Stdio::from(fs::File::create(&stdout).map_err(convert)?));
     command.stderr(Stdio::from(fs::File::create(&stderr).map_err(convert)?));
     let mut child = spawn(command)?;
-    let result = wait(&mut child, limit, "runner build");
+    let result = wait(&mut child, limit, label);
     if result.is_err() {
         eprint!(
             "{}",
@@ -122,6 +123,7 @@ mod tests {
         let result = output(
             Command::new("sh").args(["-c", "printf message; printf diagnostic >&2; exit 7"]),
             Duration::from_secs(2),
+            "runner build",
         )
         .unwrap();
         assert_eq!(result.status.code(), Some(7));
@@ -130,6 +132,7 @@ mod tests {
         let error = output(
             Command::new("sh").args(["-c", "sleep 30 & wait"]),
             Duration::from_millis(100),
+            "runner build",
         )
         .unwrap_err();
         assert!(error.to_string().contains("runner build timed out"));
