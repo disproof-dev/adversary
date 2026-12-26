@@ -26,5 +26,3 @@ pub mod project;
 pub mod runner;
 #[cfg(feature = "cli-host")]
 pub mod workspace;
-#[cfg(feature = "cli-host")]
-pub use host::{generate_runner_lockfile, publish_scaffold};

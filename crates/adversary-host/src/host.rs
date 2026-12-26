@@ -36,7 +36,7 @@ mod watchdog;
 #[cfg(feature = "cli-host")]
 pub use scaffold::initialize as initialize_scaffold;
 #[cfg(feature = "cli-host")]
-pub use scaffold::publish_scaffold;
+pub(crate) use scaffold::publish_scaffold;
 
 #[cfg(feature = "cli-host")]
 pub fn current_directory() -> Result<PathBuf, AdapterError> {
@@ -218,7 +218,7 @@ pub(crate) fn build_runner(
 }
 
 #[cfg(feature = "cli-host")]
-pub fn generate_runner_lockfile(directory: &Path) -> Result<process::Output, AdapterError> {
+pub(crate) fn generate_runner_lockfile(directory: &Path) -> Result<process::Output, AdapterError> {
     let timeout = watchdog::limit("ADV_BUILD_TIMEOUT_SECS", 900)?;
     watchdog::output(
         process::Command::new("cargo")

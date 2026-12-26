@@ -7,6 +7,7 @@ use std::{
 use crate::{AdapterError, ResolvedConfig, config, host, project::AdapterName};
 
 pub(crate) mod catalog;
+pub mod scaffold;
 
 pub fn invocation_directory(invocation_dir: &Path) -> Result<PathBuf, AdapterError> {
     invocation_dir.canonicalize().map_err(|error| {
