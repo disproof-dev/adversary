@@ -187,23 +187,21 @@ fn execute<A: crate::Adapter>(args: RunnerArgs) -> Result<u8, crate::AdapterErro
     let command = match args.command {
         RunnerEntry::Run(command) => command,
         RunnerEntry::Describe => {
-            if host::expected_source()?.is_some() {
-                current_provenance(&config)?;
-            }
+            host::check_wrapper_source(&config)?;
             host::write_json(&crate::description::RunnerDescription::current())?;
             return Ok(0);
         }
     };
     match command {
         RunnerCommand::Verify(options) => {
-            let before = current_provenance(&config)?;
+            let before = host::current_provenance(&config)?;
 
             let run_config = options.budget();
 
             let verification = crate::verify::<A>(&run_config, &config.target_config)
                 .map_err(|error| crate::AdapterError::new(error.to_string()))?;
 
-            let after = current_provenance(&config)?;
+            let after = host::current_provenance(&config)?;
 
             if before != after {
                 return Err(crate::AdapterError::new(
@@ -235,7 +233,7 @@ fn execute_test<A: crate::Adapter>(
     config: &crate::ResolvedConfig,
     options: TestArgs,
 ) -> Result<u8, crate::AdapterError> {
-    let before = current_provenance(config)?;
+    let before = host::current_provenance(config)?;
     let run_config = options.budget();
 
     let started = host::Stopwatch::start();
@@ -402,7 +400,7 @@ fn execute_replay<A: crate::Adapter>(
     options: ReplayArgs,
 ) -> Result<u8, crate::AdapterError> {
     let bundle = load_requested_failure(&options.failure)?;
-    let before = current_provenance(config)?;
+    let before = host::current_provenance(config)?;
 
     let mode = if options.allow_target_mismatch {
         crate::ReplayMode::AllowTargetMismatch
@@ -440,7 +438,7 @@ fn execute_shrink<A: crate::Adapter>(
     options: ShrinkArgs,
 ) -> Result<u8, crate::AdapterError> {
     let bundle = load_requested_failure(&options.failure)?;
-    let before = current_provenance(config)?;
+    let before = host::current_provenance(config)?;
     let started = host::Stopwatch::start();
 
     let report = crate::shrink::<A>(&bundle.failure, &before, options.attempts)?;
@@ -497,47 +495,11 @@ fn output_directory(
     host::artifact_directory(&config.artifacts_dir, command)
 }
 
-fn current_provenance(
-    config: &crate::ResolvedConfig,
-) -> Result<crate::Provenance, crate::AdapterError> {
-    let inputs: Vec<&str> = config.adapter_inputs.iter().map(String::as_str).collect();
-
-    let current = crate::capture_provenance(
-        &config.target_root,
-        &config.adapter_root,
-        &inputs,
-        &config.lockfile,
-    )?;
-
-    if let Some(encoded) = host::expected_source()? {
-        let expected: crate::Provenance = serde_json::from_str(&encoded).map_err(|error| {
-            crate::AdapterError::new(format!("invalid wrapper source snapshot: {error}"))
-        })?;
-
-        expected.validate()?;
-
-        // Compare source inputs. The installed wrapper can have been
-        // compiled with a different compiler or core version.
-        // The runner records its own engine/toolchain identity.
-        if current.target_commit != expected.target_commit
-            || current.target_patch_sha256 != expected.target_patch_sha256
-            || current.adapter_sha256 != expected.adapter_sha256
-            || current.lock_sha256 != expected.lock_sha256
-        {
-            return Err(crate::AdapterError::new(
-                "runner source inputs differ from the wrapper build snapshot",
-            ));
-        }
-    }
-
-    Ok(current)
-}
-
 fn ensure_provenance_unchanged(
     config: &crate::ResolvedConfig,
     expected: &crate::Provenance,
 ) -> Result<(), crate::AdapterError> {
-    if current_provenance(config)? != *expected {
+    if host::current_provenance(config)? != *expected {
         return Err(crate::AdapterError::new(
             "execution inputs changed during execution",
         ));

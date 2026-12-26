@@ -143,7 +143,7 @@ fn execute<A: Adapter>(
     Ok(Outcome::Pass)
 }
 
-pub(crate) fn validate_campaign_budget(config: &RunConfig) -> Result<(), AdapterError> {
+pub fn validate_campaign_budget(config: &RunConfig) -> Result<(), AdapterError> {
     config.validate()?;
     validate_steps(config.max_steps)?;
 

@@ -13,6 +13,19 @@ use std::{
 
 use crate::AdapterError;
 
+mod bundle;
+mod source;
+
+pub(crate) use bundle::{FailureFiles, publish_bundle};
+#[cfg(test)]
+pub(crate) use source::git;
+#[cfg(feature = "cli-host")]
+pub use source::git_tracks_regular_file;
+#[cfg(feature = "cli-host")]
+pub use source::git_worktree_root;
+pub use source::{check_wrapper_source, current_provenance};
+pub(crate) use source::{clean_target_commit, read_adapter_input, read_input};
+
 #[cfg(feature = "cli-host")]
 mod scaffold;
 #[cfg(test)]
@@ -21,7 +34,14 @@ pub(crate) mod test_git;
 mod watchdog;
 
 #[cfg(feature = "cli-host")]
-pub use scaffold::{initialize as initialize_scaffold, publish_scaffold};
+pub use scaffold::initialize as initialize_scaffold;
+#[cfg(feature = "cli-host")]
+pub use scaffold::publish_scaffold;
+
+#[cfg(feature = "cli-host")]
+pub fn current_directory() -> Result<PathBuf, AdapterError> {
+    env::current_dir().map_err(io_error("cannot find current directory"))
+}
 
 pub fn arguments() -> env::ArgsOs {
     env::args_os()
@@ -53,13 +73,14 @@ pub fn print_terminal_stderr(message: fmt::Arguments<'_>) {
     anstream::eprint!("{message}");
 }
 
+#[cfg(feature = "cli-host")]
 pub fn write_stderr(bytes: &[u8]) -> Result<(), AdapterError> {
     io::stderr()
         .write_all(bytes)
         .map_err(|error| AdapterError::new(error.to_string()))
 }
 
-pub(crate) fn write_json(value: &impl serde::Serialize) -> Result<(), AdapterError> {
+pub fn write_json(value: &impl serde::Serialize) -> Result<(), AdapterError> {
     let mut output = io::stdout().lock();
     serde_json::to_writer_pretty(&mut output, value)
         .map_err(|error| AdapterError::new(error.to_string()))?;
@@ -67,11 +88,7 @@ pub(crate) fn write_json(value: &impl serde::Serialize) -> Result<(), AdapterErr
 }
 
 pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
-    fs::canonicalize(path)
-}
-
-pub(crate) fn symlink_metadata(path: &Path) -> io::Result<fs::Metadata> {
-    fs::symlink_metadata(path)
+    path.canonicalize()
 }
 
 pub(crate) fn read_bounded_file(
@@ -80,140 +97,44 @@ pub(crate) fn read_bounded_file(
     open_context: &str,
     read_context: &str,
 ) -> Result<Vec<u8>, AdapterError> {
-    let file = fs::File::open(path).map_err(|error| io_error(open_context, error))?;
+    let file = fs::File::open(path).map_err(io_error(open_context))?;
     let mut bytes = Vec::new();
     file.take(limit + 1)
         .read_to_end(&mut bytes)
-        .map_err(|error| io_error(read_context, error))?;
+        .map_err(io_error(read_context))?;
     Ok(bytes)
 }
 
-pub(crate) fn create_directory(path: &Path, context: &str) -> Result<(), AdapterError> {
-    fs::create_dir(path).map_err(|error| io_error(context, error))
-}
-
-pub(crate) fn publish_file(
-    directory: &Path,
-    filename: &str,
-    bytes: &[u8],
-) -> Result<(), AdapterError> {
-    let temporary = directory.join(format!(".{filename}.tmp"));
-    let final_path = directory.join(filename);
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .map_err(|error| io_error("create temporary artifact", error))?;
-
-    file.write_all(bytes)
-        .map_err(|error| io_error("write artifact", error))?;
-    file.sync_all()
-        .map_err(|error| io_error("sync artifact", error))?;
-    drop(file);
-
-    // A hard link atomically claims the final filename without overwriting it.
-    fs::hard_link(&temporary, &final_path).map_err(|error| io_error("publish artifact", error))?;
-    fs::remove_file(&temporary).map_err(|error| io_error("remove temporary artifact", error))?;
-    Ok(())
-}
-
-#[cfg(unix)]
-pub(crate) fn sync_directory(path: &Path) -> Result<(), AdapterError> {
-    fs::File::open(path)
-        .and_then(|directory| directory.sync_all())
-        .map_err(|error| io_error("sync directory", error))
-}
-
-#[cfg(not(unix))]
-pub(crate) fn sync_directory(_path: &Path) -> Result<(), AdapterError> {
-    // File contents are still synchronized before publication.
-    Ok(())
-}
-
-fn io_error(context: &str, error: io::Error) -> AdapterError {
-    if context.is_empty() {
-        AdapterError::new(error.to_string())
-    } else {
-        AdapterError::new(format!("{context}: {error}"))
+fn io_error(context: &str) -> impl FnOnce(io::Error) -> AdapterError + '_ {
+    move |error| {
+        if context.is_empty() {
+            AdapterError::new(error.to_string())
+        } else {
+            AdapterError::new(format!("{context}: {error}"))
+        }
     }
 }
 
-pub(crate) fn git(root: &Path, args: &[&str]) -> Result<String, AdapterError> {
-    let output = process::Command::new("git")
-        .arg("-C")
-        .arg(root)
-        // Avoid optional index refresh writes during inspection.
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .args(args)
-        .output()
-        .map_err(|error| io_error("could not execute Git", error))?;
-
-    if !output.status.success() {
-        return Err(AdapterError::new(format!(
-            "Git provenance command failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
-    }
-    String::from_utf8(output.stdout).map_err(|error| AdapterError::new(error.to_string()))
-}
-
-pub fn git_worktree_root(directory: &Path) -> Result<PathBuf, AdapterError> {
-    let root = git(directory, &["rev-parse", "--show-toplevel"])?;
-    let root = root.strip_suffix('\n').unwrap_or(&root);
-    canonicalize(Path::new(root)).map_err(|error| io_error("cannot locate Git root", error))
-}
-
-#[cfg(feature = "cli-host")]
-pub fn git_tracks_regular_file(root: &Path, path: &str) -> Result<bool, AdapterError> {
-    let entries = git(
-        root,
-        &[
-            "--literal-pathspecs",
-            "ls-files",
-            "--stage",
-            "-z",
-            "--",
-            path,
-        ],
-    )?;
-    Ok(entries.split_terminator('\0').any(|entry| {
-        entry.split_once('\t').is_some_and(|(header, name)| {
-            name == path && matches!(header.split(' ').next(), Some("100644" | "100755"))
-        })
-    }))
-}
-
-pub(crate) struct Stopwatch(Instant);
+pub struct Stopwatch(Instant);
 
 impl Stopwatch {
-    pub(crate) fn start() -> Self {
+    pub fn start() -> Self {
         Self(Instant::now())
     }
 
-    pub(crate) fn elapsed_seconds(&self) -> f64 {
+    pub fn elapsed_seconds(&self) -> f64 {
         self.0.elapsed().as_secs_f64()
     }
 }
 
-pub(crate) fn artifact_directory(root: &Path, command: &str) -> Result<PathBuf, AdapterError> {
-    fs::create_dir_all(root)
-        .map_err(|error| io_error("cannot create artifacts directory", error))?;
+pub fn artifact_directory(root: &Path, command: &str) -> Result<PathBuf, AdapterError> {
+    fs::create_dir_all(root).map_err(io_error("cannot create artifacts directory"))?;
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|error| AdapterError::new(error.to_string()))?
         .as_nanos();
     // This timestamp is used only for storage, outside simulation and trace hashing.
     Ok(root.join(format!("{command}-{timestamp}-{}", process::id())))
-}
-
-pub(crate) fn expected_source() -> Result<Option<String>, AdapterError> {
-    match env::var("ADVERSARY_EXPECTED_SOURCE") {
-        Ok(value) => Ok(Some(value)),
-        Err(env::VarError::NotPresent) => Ok(None),
-        Err(error) => Err(AdapterError::new(format!(
-            "cannot read wrapper source snapshot: {error}"
-        ))),
-    }
 }
 
 /// A scratch directory owned by the current process. Its name is allocated

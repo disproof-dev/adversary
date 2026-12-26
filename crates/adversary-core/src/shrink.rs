@@ -26,7 +26,7 @@ pub struct ShrinkReport {
     pub minimized_trace: Trace,
 }
 
-pub(crate) fn validate_attempt_budget(max_attempts: u32) -> Result<(), AdapterError> {
+pub fn validate_attempt_budget(max_attempts: u32) -> Result<(), AdapterError> {
     if max_attempts == 0 || max_attempts > MAX_SHRINK_ATTEMPTS {
         return Err(AdapterError::new(format!(
             "shrink attempts must be between 1 and {MAX_SHRINK_ATTEMPTS}"

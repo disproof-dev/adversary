@@ -4,7 +4,17 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::{AdapterError, artifact::FAILURE_SCHEMA, config::valid_identifier};
+use crate::{AdapterError, artifact::FAILURE_SCHEMA};
+
+/// Grammar shared by runner names and property IDs.
+pub fn valid_identifier(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    matches!(bytes.first(), Some(b'a'..=b'z'))
+        && bytes.len() <= 64
+        && bytes[1..]
+            .iter()
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-'))
+}
 
 pub const DESCRIPTION_SCHEMA: u32 = 1;
 

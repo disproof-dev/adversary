@@ -34,7 +34,7 @@ pub struct VerificationReport {
     pub seeds: Vec<VerifiedSeed>,
 }
 
-pub(crate) fn validate_verification_budget(config: &RunConfig) -> Result<(), VerifyError> {
+pub fn validate_verification_budget(config: &RunConfig) -> Result<(), VerifyError> {
     config.validate()?;
 
     if config.runs > MAX_CAMPAIGN_RUNS || config.max_steps > MAX_STEPS_PER_RUN {

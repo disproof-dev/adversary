@@ -2,10 +2,8 @@
 
 use std::{collections::BTreeMap, path::Path};
 
-use crate::{
-    AdapterError, Provenance, canonical::sha256_hex, canonical_json, config::adapter_input_path,
-    host,
-};
+use crate::{AdapterError, Provenance, config::adapter_input_path, host};
+use crate::{canonical::sha256_hex, canonical_json};
 
 /// Compiler used to build adversary-core.
 ///
@@ -15,7 +13,18 @@ pub const BUILD_RUSTC: &str = env!("ADVERSARY_BUILD_RUSTC");
 
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-const MAX_INPUT_BYTES: u64 = 16 * 1024 * 1024;
+impl crate::ResolvedConfig {
+    /// Records the source inputs for this configuration, independent of wrapper state.
+    pub fn capture_provenance(&self) -> Result<Provenance, AdapterError> {
+        let inputs: Vec<_> = self.adapter_inputs.iter().map(String::as_str).collect();
+        capture_provenance(
+            &self.target_root,
+            &self.adapter_root,
+            &inputs,
+            &self.lockfile,
+        )
+    }
+}
 
 /// Captures source identities from the filesystem.
 ///
@@ -32,11 +41,11 @@ pub fn capture_provenance(
     adapter_inputs: &[&str],
     lockfile: &Path,
 ) -> Result<Provenance, AdapterError> {
-    let target_commit = clean_target_commit(target_root)?;
+    let target_commit = host::clean_target_commit(target_root)?;
     let adapter_sha256 = hash_adapter_inputs(adapter_root, adapter_inputs)?;
-    let lock_sha256 = sha256_hex(&read_input(lockfile)?);
+    let lock_sha256 = sha256_hex(&host::read_input(lockfile)?);
 
-    if clean_target_commit(target_root)? != target_commit {
+    if host::clean_target_commit(target_root)? != target_commit {
         return Err(AdapterError::new(
             "target commit changed during provenance capture",
         ));
@@ -76,92 +85,12 @@ pub fn hash_adapter_inputs(root: &Path, inputs: &[&str]) -> Result<String, Adapt
             )));
         }
 
-        // Reject symlinks in both the filename and intermediate directories.
-        let mut path = root.to_path_buf();
-
-        for component in relative.components() {
-            path.push(component.as_os_str());
-
-            let metadata = host::symlink_metadata(&path).map_err(|error| {
-                AdapterError::new(format!("inspect {}: {error}", path.display()))
-            })?;
-
-            if metadata.file_type().is_symlink() {
-                return Err(AdapterError::new(format!(
-                    "adapter input uses a symbolic link: {name}"
-                )));
-            }
-        }
-
-        manifest.insert(name, sha256_hex(&read_input(&path)?));
+        manifest.insert(name, sha256_hex(&host::read_adapter_input(root, relative)?));
     }
 
     let mut bytes = b"adversary/adapter-inputs/v1\0".to_vec();
     bytes.extend(canonical_json(&manifest)?);
     Ok(sha256_hex(&bytes))
-}
-
-fn clean_target_commit(root: &Path) -> Result<String, AdapterError> {
-    let actual_root =
-        host::canonicalize(root).map_err(|error| AdapterError::new(error.to_string()))?;
-
-    let git_root = host::git_worktree_root(root)?;
-
-    if actual_root != git_root {
-        return Err(AdapterError::new(
-            "target_root must be the Git repository root",
-        ));
-    }
-
-    let status = host::git(
-        root,
-        &[
-            "status",
-            "--porcelain=v1",
-            "--untracked-files=all",
-            "--ignore-submodules=none",
-        ],
-    )?;
-
-    if !status.is_empty() {
-        return Err(AdapterError::new(
-            "target has modified or untracked files; clean-checkout provenance required",
-        ));
-    }
-
-    let tracked = host::git(root, &["ls-files", "--stage"])?;
-
-    if tracked.lines().any(|line| line.starts_with("160000 ")) {
-        return Err(AdapterError::new(
-            "submodule provenance is not supported yet",
-        ));
-    }
-
-    let commit = host::git(root, &["rev-parse", "--verify", "HEAD^{commit}"])?;
-    Ok(commit.trim().into())
-}
-
-fn read_input(path: &Path) -> Result<Vec<u8>, AdapterError> {
-    let metadata =
-        host::symlink_metadata(path).map_err(|error| AdapterError::new(error.to_string()))?;
-
-    if !metadata.file_type().is_file() {
-        return Err(AdapterError::new(format!(
-            "provenance input must be a regular file: {}",
-            path.display()
-        )));
-    }
-
-    let bytes = host::read_bounded_file(path, MAX_INPUT_BYTES, "", "")?;
-
-    if bytes.len() as u64 > MAX_INPUT_BYTES {
-        return Err(AdapterError::new(format!(
-            "provenance input exceeds {MAX_INPUT_BYTES} bytes: {}",
-            path.display()
-        )));
-    }
-
-    Ok(bytes)
 }
 
 #[cfg(test)]

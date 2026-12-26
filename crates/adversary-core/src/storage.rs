@@ -9,7 +9,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{AdapterError, Failure, Trace, TraceStep, canonical_json, host};
+use crate::host;
+use crate::{AdapterError, Failure, Trace, TraceStep, canonical_json};
 
 /// Initial file-size policy, applied independently to each bundle file.
 pub const MAX_BUNDLE_FILE_BYTES: usize = 64 * 1024 * 1024;
@@ -201,16 +202,14 @@ pub fn write_failure_bundle<S: Serialize>(
         }
     }
 
-    host::create_directory(destination, "create bundle directory")?;
-
-    host::publish_file(destination, "trace.jsonl", &trace_bytes)?;
-    host::publish_file(destination, "summary.json", &summary_bytes)?;
-
-    // Persist preceding directory entries before the completion marker.
-    host::sync_directory(destination)?;
-
-    host::publish_file(destination, "failure.json", &failure_bytes)?;
-    sync_bundle(destination)
+    host::publish_bundle(
+        destination,
+        &summary_bytes,
+        Some(host::FailureFiles {
+            trace: &trace_bytes,
+            record: &failure_bytes,
+        }),
+    )
 }
 
 fn trace_jsonl(trace: &Trace) -> Result<Vec<u8>, AdapterError> {
@@ -256,23 +255,5 @@ pub fn write_summary_bundle<S: Serialize>(
         ));
     }
 
-    host::create_directory(destination, "create summary directory")?;
-
-    host::publish_file(destination, "summary.json", &bytes)?;
-    sync_bundle(destination)
-}
-
-fn sync_bundle(destination: &Path) -> Result<(), AdapterError> {
-    host::sync_directory(destination)?;
-
-    if let Some(parent) = destination.parent() {
-        let parent = if parent.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            parent
-        };
-        host::sync_directory(parent)?;
-    }
-
-    Ok(())
+    host::publish_bundle(destination, &bytes, None)
 }

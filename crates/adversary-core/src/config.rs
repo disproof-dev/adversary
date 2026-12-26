@@ -10,18 +10,10 @@ use serde_json::Value;
 
 use crate::{AdapterError, host};
 
+pub use crate::description::valid_identifier;
+
 pub const CONFIG_SCHEMA: u32 = 1;
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
-
-/// Grammar shared by runner names and property IDs.
-pub fn valid_identifier(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    matches!(bytes.first(), Some(b'a'..=b'z'))
-        && bytes.len() <= 64
-        && bytes[1..]
-            .iter()
-            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-'))
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -91,7 +83,7 @@ impl RunnerConfig {
         Ok(())
     }
 
-    fn resolve_from(&self, directory: &Path) -> Result<ResolvedConfig, AdapterError> {
+    fn resolve_from(self, directory: &Path) -> Result<ResolvedConfig, AdapterError> {
         self.validate()?;
 
         if !directory.is_absolute() {
@@ -100,22 +92,22 @@ impl RunnerConfig {
             ));
         }
 
-        let resolve = |path: &Path| {
+        let resolve = |path: PathBuf| {
             if path.is_absolute() {
-                path.to_path_buf()
+                path
             } else {
                 directory.join(path)
             }
         };
 
         Ok(ResolvedConfig {
-            target_root: resolve(&self.target_root),
-            runner_manifest: resolve(&self.runner_manifest),
-            adapter_root: resolve(&self.adapter_root),
-            adapter_inputs: self.adapter_inputs.clone(),
-            lockfile: resolve(&self.lockfile),
-            artifacts_dir: resolve(&self.artifacts_dir),
-            target_config: self.target_config.clone(),
+            target_root: resolve(self.target_root),
+            runner_manifest: resolve(self.runner_manifest),
+            adapter_root: resolve(self.adapter_root),
+            adapter_inputs: self.adapter_inputs,
+            lockfile: resolve(self.lockfile),
+            artifacts_dir: resolve(self.artifacts_dir),
+            target_config: self.target_config,
         })
     }
 }
@@ -137,15 +129,22 @@ pub(crate) fn adapter_input_path(name: &str) -> Result<&Path, AdapterError> {
 }
 
 pub fn load_config(path: &Path) -> Result<ResolvedConfig, AdapterError> {
-    let absolute = host::canonicalize(path).map_err(|error| {
+    let absolute = locate_config(path, path)?;
+    read_config(&absolute)
+}
+
+pub(crate) fn locate_config(path: &Path, display_path: &Path) -> Result<PathBuf, AdapterError> {
+    path.canonicalize().map_err(|error| {
         AdapterError::new(format!(
             "cannot locate configuration {}: {error}",
-            path.display()
+            display_path.display()
         ))
-    })?;
+    })
+}
 
+pub(crate) fn read_config(absolute: &Path) -> Result<ResolvedConfig, AdapterError> {
     let bytes = host::read_bounded_file(
-        &absolute,
+        absolute,
         MAX_CONFIG_BYTES,
         "cannot open configuration",
         "cannot read configuration",
@@ -192,7 +191,7 @@ mod tests {
         let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("example-target/.adv");
 
         let config = example_config();
-        let resolved = config.resolve_from(&directory).unwrap();
+        let resolved = config.clone().resolve_from(&directory).unwrap();
 
         assert_eq!(resolved.target_root, directory.join(".."));
         assert_eq!(resolved.runner_manifest, directory.join("Cargo.toml"));
