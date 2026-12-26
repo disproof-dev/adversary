@@ -74,49 +74,7 @@ pub(crate) fn build(
     let messages =
         String::from_utf8(build.stdout).map_err(|error| AdapterError::new(error.to_string()))?;
 
-    let mut executables = std::collections::BTreeSet::new();
-
-    for line in messages.lines() {
-        let message: serde_json::Value = match serde_json::from_str(line) {
-            Ok(message) => message,
-            Err(_) => {
-                // Other build tools can emit non-JSON output.
-                diagnostics.extend_from_slice(line.as_bytes());
-                diagnostics.push(b'\n');
-                continue;
-            }
-        };
-
-        if message["reason"] == "compiler-message"
-            && let Some(rendered) = message["message"]["rendered"].as_str()
-        {
-            diagnostics.extend_from_slice(rendered.as_bytes());
-        }
-
-        if message["reason"] != "compiler-artifact" {
-            continue;
-        }
-
-        let Some(message_manifest) = message["manifest_path"].as_str() else {
-            continue;
-        };
-
-        let message_manifest = host::canonicalize(Path::new(message_manifest))
-            .map_err(|error| AdapterError::new(error.to_string()))?;
-
-        if message_manifest != manifest {
-            continue;
-        }
-
-        let is_binary = message["target"]["kind"]
-            .as_array()
-            .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"));
-
-        if is_binary && let Some(executable) = message["executable"].as_str() {
-            executables.insert(PathBuf::from(executable));
-        }
-    }
-
+    let executables = runner_executables(&manifest, &messages, &mut diagnostics)?;
     if !build.status.success() {
         return Err(AdapterError::new(format!(
             "runner build failed: {}\n{}",
@@ -192,4 +150,55 @@ fn source_provenance(config: &ResolvedConfig) -> Result<adversary_core::Provenan
         &inputs,
         &config.lockfile,
     )
+}
+
+fn runner_executables(
+    manifest: &Path,
+    messages: &str,
+    diagnostics: &mut Vec<u8>,
+) -> Result<std::collections::BTreeSet<PathBuf>, AdapterError> {
+    let mut executables = std::collections::BTreeSet::new();
+
+    for line in messages.lines() {
+        let message: serde_json::Value = match serde_json::from_str(line) {
+            Ok(message) => message,
+            Err(_) => {
+                // Other build tools can emit non-JSON output.
+                diagnostics.extend_from_slice(line.as_bytes());
+                diagnostics.push(b'\n');
+                continue;
+            }
+        };
+
+        if message["reason"] == "compiler-message"
+            && let Some(rendered) = message["message"]["rendered"].as_str()
+        {
+            diagnostics.extend_from_slice(rendered.as_bytes());
+        }
+
+        if message["reason"] != "compiler-artifact" {
+            continue;
+        }
+
+        let Some(message_manifest) = message["manifest_path"].as_str() else {
+            continue;
+        };
+
+        let message_manifest = host::canonicalize(Path::new(message_manifest))
+            .map_err(|error| AdapterError::new(error.to_string()))?;
+
+        if message_manifest != manifest {
+            continue;
+        }
+
+        let is_binary = message["target"]["kind"]
+            .as_array()
+            .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"));
+
+        if is_binary && let Some(executable) = message["executable"].as_str() {
+            executables.insert(PathBuf::from(executable));
+        }
+    }
+
+    Ok(executables)
 }

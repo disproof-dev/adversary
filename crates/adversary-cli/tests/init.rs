@@ -366,8 +366,6 @@ fn adapter_add_requires_shared_setup_and_a_valid_name() {
 
 #[test]
 fn adapter_add_is_atomic_and_builds_with_shared_setup() {
-    use std::process::Stdio;
-
     let directory = test_directory();
     let root = directory.path().join("target with spaces");
     let nested = root.join("source directory");
@@ -385,9 +383,6 @@ fn adapter_add_is_atomic_and_builds_with_shared_setup() {
     git(&["init", "--template="]);
     assert_code(&initialize(&root), 0);
     let shared = root.join(".adv");
-    let adapters = shared.join("adapters");
-    let named = adapters.join("storage");
-    let default_lock = shared.join("Cargo.lock");
     // A previously initialized project only ignores its own target directory.
     fs::write(shared.join(".gitignore"), b"/target/\n/artifacts/\n").unwrap();
     fs::write(
@@ -395,10 +390,52 @@ fn adapter_add_is_atomic_and_builds_with_shared_setup() {
         b"compile_error!(\"This default runner is unfinished.\");\n",
     )
     .unwrap();
+
+    assert_atomic_add(directory.path(), &shared, &nested);
+    assert_storage_scaffold(&root, &shared, &nested);
+    git(&["add", "."]);
+    test_git::commit(&root, "Track the default and named scaffolds");
+    let verification = adv(&nested, &["verify", "--adapter", "storage"]);
+    assert_code(&verification, 2);
+    assert!(String::from_utf8_lossy(&verification.stderr).contains("adapter not implemented"));
+    let campaign = adv(
+        &nested,
+        &[
+            "test",
+            "--adapter",
+            "storage",
+            "--runs",
+            "1",
+            "--steps",
+            "1",
+        ],
+    );
+    assert_code(&campaign, 2);
+    let report: Value = serde_json::from_slice(&campaign.stdout).unwrap();
+    assert_eq!(report["status"], "infra_error");
+    let output = Path::new(report["output"].as_str().unwrap());
+    assert_eq!(
+        output.parent().unwrap().canonicalize().unwrap(),
+        shared.join("artifacts/storage").canonicalize().unwrap(),
+    );
+    assert!(output.join("summary.json").is_file());
+    assert!(
+        git(&["status", "--porcelain=v1", "--untracked-files=all"])
+            .stdout
+            .is_empty()
+    );
+}
+
+fn assert_atomic_add(cache_root: &Path, shared: &Path, nested: &Path) {
+    use std::process::Stdio;
+
+    let adapters = shared.join("adapters");
+    let named = adapters.join("storage");
+    let default_lock = shared.join("Cargo.lock");
     assert!(!default_lock.exists());
 
-    let cold_cache = adv_command(&nested)
-        .env("CARGO_HOME", directory.path().join("empty cargo cache"))
+    let cold_cache = adv_command(nested)
+        .env("CARGO_HOME", cache_root.join("empty cargo cache"))
         .args(["adapter", "add", "storage"])
         .output()
         .unwrap();
@@ -410,7 +447,7 @@ fn adapter_add_is_atomic_and_builds_with_shared_setup() {
     assert_eq!(fs::read_dir(&adapters).unwrap().count(), 0);
 
     let start = || {
-        adv_command(&nested)
+        adv_command(nested)
             .args(["adapter", "add", "storage"])
             .stderr(Stdio::piped())
             .stdout(Stdio::piped())
@@ -437,7 +474,9 @@ fn adapter_add_is_atomic_and_builds_with_shared_setup() {
     assert!(!default_lock.exists());
     assert!(!named.join("vendor").exists());
     assert!(!named.join("rust-toolchain.toml").exists());
-
+}
+fn assert_storage_scaffold(root: &Path, shared: &Path, nested: &Path) {
+    let named = shared.join("adapters/storage");
     let files = [
         "Cargo.lock",
         "Cargo.toml",
@@ -480,7 +519,7 @@ fn adapter_add_is_atomic_and_builds_with_shared_setup() {
     };
     assert_eq!(vendor_inputs(&config), vendor_inputs(&default));
     let runner = RunnerSelection::Named(AdapterName::parse("storage".into()).unwrap())
-        .resolve(&nested)
+        .resolve(nested)
         .unwrap();
     assert!(
         load_catalog(&runner)
@@ -489,42 +528,10 @@ fn adapter_add_is_atomic_and_builds_with_shared_setup() {
             .properties
             .is_empty()
     );
-    let retry = adv(&root, &["adapter", "add", "storage"]);
+    let retry = adv(root, &["adapter", "add", "storage"]);
     assert_code(&retry, 2);
     assert!(String::from_utf8_lossy(&retry.stderr).contains("storage already exists"));
     assert_eq!(snapshot(), original);
-
-    git(&["add", "."]);
-    test_git::commit(&root, "Track the default and named scaffolds");
-    let verification = adv(&nested, &["verify", "--adapter", "storage"]);
-    assert_code(&verification, 2);
-    assert!(String::from_utf8_lossy(&verification.stderr).contains("adapter not implemented"));
-    let campaign = adv(
-        &nested,
-        &[
-            "test",
-            "--adapter",
-            "storage",
-            "--runs",
-            "1",
-            "--steps",
-            "1",
-        ],
-    );
-    assert_code(&campaign, 2);
-    let report: Value = serde_json::from_slice(&campaign.stdout).unwrap();
-    assert_eq!(report["status"], "infra_error");
-    let output = Path::new(report["output"].as_str().unwrap());
-    assert_eq!(
-        output.parent().unwrap().canonicalize().unwrap(),
-        shared.join("artifacts/storage").canonicalize().unwrap(),
-    );
-    assert!(output.join("summary.json").is_file());
-    assert!(
-        git(&["status", "--porcelain=v1", "--untracked-files=all"])
-            .stdout
-            .is_empty()
-    );
 }
 
 #[test]
@@ -546,35 +553,7 @@ fn generated_runner_builds_and_reports_unimplemented_adapter() {
         .unwrap();
     assert!(load_catalog(&runner).unwrap().is_none());
 
-    // Use the dependency versions already resolved by this workspace.
-    // Cargo may need to adapt the package entries for the standalone runner.
-    let workspace_lock = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock");
-
-    fs::copy(workspace_lock, directory.path().join(".adv/Cargo.lock")).unwrap();
-
-    let preparation = Command::new("cargo")
-        .current_dir(directory.path())
-        .args(["check", "--manifest-path", ".adv/Cargo.toml", "--offline"])
-        .output()
-        .unwrap();
-
-    assert_code(&preparation, 0);
-
-    let build = Command::new("cargo")
-        .current_dir(directory.path())
-        .args([
-            "build",
-            "--manifest-path",
-            ".adv/Cargo.toml",
-            "--release",
-            "--offline",
-            "--locked",
-        ])
-        .output()
-        .unwrap();
-
-    assert_code(&build, 0);
-
+    build_legacy_runner(directory.path());
     // A historical checkout may pin an unavailable toolchain. The nested
     // adapter pin must control the wrapper's Cargo invocation.
     fs::write(
@@ -618,12 +597,119 @@ fn generated_runner_builds_and_reports_unimplemented_adapter() {
     );
 }
 
+fn build_legacy_runner(root: &Path) {
+    // Use the dependency versions already resolved by this workspace.
+    // Cargo may need to adapt the package entries for the standalone runner.
+    let workspace_lock = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock");
+
+    fs::copy(workspace_lock, root.join(".adv/Cargo.lock")).unwrap();
+
+    let preparation = Command::new("cargo")
+        .current_dir(root)
+        .args(["check", "--manifest-path", ".adv/Cargo.toml", "--offline"])
+        .output()
+        .unwrap();
+
+    assert_code(&preparation, 0);
+
+    let build = Command::new("cargo")
+        .current_dir(root)
+        .args([
+            "build",
+            "--manifest-path",
+            ".adv/Cargo.toml",
+            "--release",
+            "--offline",
+            "--locked",
+        ])
+        .output()
+        .unwrap();
+
+    assert_code(&build, 0);
+}
 #[test]
 fn wrapper_preserves_diagnostics_and_routes_named_runner_from_subfolder() {
     let directory = test_directory();
 
     assert_code(&initialize(directory.path()), 0);
 
+    install_diagnostic_adapter(directory.path());
+    build_diagnostic_runner(directory.path());
+    fs::create_dir_all(directory.path().join(".adv/artifacts")).unwrap();
+    let adapter_dir = directory.path().join(".adv/adapters");
+    fs::create_dir_all(adapter_dir.join("storage")).unwrap();
+    fs::create_dir_all(adapter_dir.join("broken")).unwrap();
+    fs::write(adapter_dir.join("broken/adv.json"), b"{").unwrap();
+    let default_config = fs::read(directory.path().join(".adv/adv.json")).unwrap();
+    let mut named_config: Value = serde_json::from_slice(&default_config).unwrap();
+    named_config["target_root"] = "../../../".into();
+    named_config["runner_manifest"] = "../../Cargo.toml".into();
+    named_config["adapter_root"] = "../..".into();
+    named_config["lockfile"] = "../../Cargo.lock".into();
+    named_config["artifacts_dir"] = "../../artifacts/storage".into();
+    named_config["target_config"] = serde_json::json!({"stable": true});
+    named_config["adapter_inputs"]
+        .as_array_mut()
+        .unwrap()
+        .push("adapters/storage/adv.json".into());
+    fs::write(
+        adapter_dir.join("storage/adv.json"),
+        serde_json::to_vec(&named_config).unwrap(),
+    )
+    .unwrap();
+    let nested = directory.path().join("nested dir");
+    fs::create_dir(&nested).unwrap();
+    fs::write(nested.join("README.md"), "A tracked invocation directory.").unwrap();
+
+    let git = |arguments: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(directory.path())
+            .args(arguments)
+            .output()
+            .unwrap();
+
+        assert_code(&output, 0);
+    };
+
+    git(&["init", "--template="]);
+    git(&["add", "."]);
+    test_git::commit(directory.path(), "Diagnostic test adapter");
+
+    assert_inconclusive_diagnostic(directory.path());
+    assert_named_verification(&nested, &adapter_dir);
+    assert_named_reproduction(&nested);
+    // Generated artifacts must not dirty the target checkout.
+    let status = Command::new("git")
+        .current_dir(directory.path())
+        .args(["status", "--porcelain=v1", "--untracked-files=all"])
+        .output()
+        .unwrap();
+
+    assert_code(&status, 0);
+    assert!(status.stdout.is_empty());
+}
+
+fn build_diagnostic_runner(root: &Path) {
+    let workspace_lock = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock");
+
+    fs::copy(workspace_lock, root.join(".adv/Cargo.lock")).unwrap();
+
+    let build = Command::new("cargo")
+        .current_dir(root)
+        .args([
+            "build",
+            "--manifest-path",
+            ".adv/Cargo.toml",
+            "--release",
+            "--offline",
+        ])
+        .output()
+        .unwrap();
+
+    assert_code(&build, 0);
+}
+
+fn install_diagnostic_adapter(root: &Path) {
     // Deliberately nondeterministic adapter, confined to this temporary
     // project. Each initialization produces different observed evidence.
     let adapter = r#"
@@ -674,68 +760,12 @@ impl Adapter for Target {
 }
 "#;
 
-    fs::write(directory.path().join(".adv/src/adapter.rs"), adapter).unwrap();
+    fs::write(root.join(".adv/src/adapter.rs"), adapter).unwrap();
+}
 
-    let workspace_lock = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock");
-
-    fs::copy(workspace_lock, directory.path().join(".adv/Cargo.lock")).unwrap();
-
-    let build = Command::new("cargo")
-        .current_dir(directory.path())
-        .args([
-            "build",
-            "--manifest-path",
-            ".adv/Cargo.toml",
-            "--release",
-            "--offline",
-        ])
-        .output()
-        .unwrap();
-
-    assert_code(&build, 0);
-
-    fs::create_dir_all(directory.path().join(".adv/artifacts")).unwrap();
-    let adapter_dir = directory.path().join(".adv/adapters");
-    fs::create_dir_all(adapter_dir.join("storage")).unwrap();
-    fs::create_dir_all(adapter_dir.join("broken")).unwrap();
-    fs::write(adapter_dir.join("broken/adv.json"), b"{").unwrap();
-    let default_config = fs::read(directory.path().join(".adv/adv.json")).unwrap();
-    let mut named_config: Value = serde_json::from_slice(&default_config).unwrap();
-    named_config["target_root"] = "../../../".into();
-    named_config["runner_manifest"] = "../../Cargo.toml".into();
-    named_config["adapter_root"] = "../..".into();
-    named_config["lockfile"] = "../../Cargo.lock".into();
-    named_config["artifacts_dir"] = "../../artifacts/storage".into();
-    named_config["target_config"] = serde_json::json!({"stable": true});
-    named_config["adapter_inputs"]
-        .as_array_mut()
-        .unwrap()
-        .push("adapters/storage/adv.json".into());
-    fs::write(
-        adapter_dir.join("storage/adv.json"),
-        serde_json::to_vec(&named_config).unwrap(),
-    )
-    .unwrap();
-    let nested = directory.path().join("nested dir");
-    fs::create_dir(&nested).unwrap();
-    fs::write(nested.join("README.md"), "A tracked invocation directory.").unwrap();
-
-    let git = |arguments: &[&str]| {
-        let output = Command::new("git")
-            .current_dir(directory.path())
-            .args(arguments)
-            .output()
-            .unwrap();
-
-        assert_code(&output, 0);
-    };
-
-    git(&["init", "--template="]);
-    git(&["add", "."]);
-    test_git::commit(directory.path(), "Diagnostic test adapter");
-
+fn assert_inconclusive_diagnostic(root: &Path) {
     let output = adv(
-        directory.path(),
+        root,
         &[
             "test",
             "--runs",
@@ -755,7 +785,7 @@ impl Adapter for Target {
     assert_eq!(printed["confirmed"], false);
     assert_eq!(printed["output"], ".adv/artifacts/inconclusive");
 
-    let destination = directory.path().join(".adv/artifacts/inconclusive");
+    let destination = root.join(".adv/artifacts/inconclusive");
 
     assert!(destination.join("summary.json").is_file());
     assert!(!destination.join("failure.json").exists());
@@ -789,8 +819,10 @@ impl Adapter for Target {
         discovery["violation"]["evidence"],
         confirmations[0]["violation"]["evidence"]
     );
+}
 
-    let runners = Project::discover(&nested).unwrap().runners().unwrap();
+fn assert_named_verification(nested: &Path, adapter_dir: &Path) {
+    let runners = Project::discover(nested).unwrap().runners().unwrap();
     let [default, broken, storage] = runners.as_slice() else {
         panic!("expected the default and both named runners");
     };
@@ -817,8 +849,8 @@ impl Adapter for Target {
         "--seed",
         "18446744073709551615",
     ];
-    let first = adv(&nested, &verify);
-    let second = adv(&nested, &verify);
+    let first = adv(nested, &verify);
+    let second = adv(nested, &verify);
     assert_code(&first, 0);
     assert_code(&second, 0);
     assert_eq!(first.stdout, second.stdout);
@@ -843,10 +875,12 @@ impl Adapter for Target {
         .unwrap();
     assert_code(&explicit, 0);
     assert_eq!(first.stdout, explicit.stdout);
+}
 
+fn assert_named_reproduction(nested: &Path) {
     let original = "../.adv/artifacts/named failure";
     let output = adv(
-        &nested,
+        nested,
         &[
             "test",
             "--adapter",
@@ -864,7 +898,7 @@ impl Adapter for Target {
     assert!(original_bundle.failure.actions.is_empty());
     let minimized = "../.adv/artifacts/minimized named failure";
     let shrink = adv(
-        &nested,
+        nested,
         &[
             "shrink",
             "../.adv/artifacts/named failure/failure.json",
@@ -881,7 +915,7 @@ impl Adapter for Target {
         "../.adv/artifacts/named failure/failure.json",
         "../.adv/artifacts/minimized named failure/failure.json",
     ] {
-        let replay = adv(&nested, &["replay", "--adapter", "storage", failure]);
+        let replay = adv(nested, &["replay", "--adapter", "storage", failure]);
         assert_code(&replay, 1);
         let replay: Value = serde_json::from_slice(&replay.stdout).unwrap();
         assert_eq!(replay["report"]["outcome"], "violation");
@@ -895,7 +929,7 @@ impl Adapter for Target {
     }
 
     let retry = adv(
-        &nested,
+        nested,
         &["test", "--adapter", "storage", "--output", original],
     );
     assert_code(&retry, 2);
@@ -906,14 +940,4 @@ impl Adapter for Target {
             .failure,
         original_bundle.failure,
     );
-
-    // Generated artifacts must not dirty the target checkout.
-    let status = Command::new("git")
-        .current_dir(directory.path())
-        .args(["status", "--porcelain=v1", "--untracked-files=all"])
-        .output()
-        .unwrap();
-
-    assert_code(&status, 0);
-    assert!(status.stdout.is_empty());
 }

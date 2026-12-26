@@ -175,7 +175,10 @@ fn rejects_malformed_catalogs_with_file_and_field_diagnostics() {
         assert!(error.field.starts_with(field), "{error}");
         assert!(error.message.contains(message), "{error}");
     }
-
+}
+#[test]
+fn rejects_invalid_property_values_and_paths() {
+    let fixture = Fixture::new();
     let valid = property("once", json!([]));
     let mut bad_statement = valid.clone();
     bad_statement["statement"] = json!(" ");
