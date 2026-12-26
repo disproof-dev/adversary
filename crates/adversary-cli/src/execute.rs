@@ -127,7 +127,7 @@ pub(crate) fn run_built(
 ) -> Result<RunExit, AdapterError> {
     let code = host::run_runner(
         &built.executable,
-        &request.runner().working_dir,
+        request.runner().working_dir(),
         &request.runner_arguments(),
         &built.source_snapshot,
         timeouts.run,

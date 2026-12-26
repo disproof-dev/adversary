@@ -1,10 +1,8 @@
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use adversary_core::{AdapterError, description::valid_identifier};
-use adversary_host::{self as host, ResolvedConfig, load_config};
+
+use crate::{ResolvedConfig, workspace as host};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AdapterName(String);
@@ -59,9 +57,7 @@ impl RunnerSelection {
     pub fn resolve(&self, invocation_dir: &Path) -> Result<RunnerRef, AdapterError> {
         match self {
             Self::Config(path) => {
-                let directory = std::path::absolute(invocation_dir).map_err(|error| {
-                    AdapterError::new(format!("cannot resolve invocation directory: {error}"))
-                })?;
+                let directory = host::absolute_directory(invocation_dir)?;
                 RunnerRef::load(&directory, path, &directory)
             }
             Self::Default | Self::Named(_) => Project::discover(invocation_dir)?.resolve(self),
@@ -72,23 +68,14 @@ impl RunnerSelection {
 #[derive(Debug)]
 pub struct RunnerRef {
     config_path: PathBuf,
-    pub(crate) working_dir: PathBuf,
+    working_dir: PathBuf,
     config: ResolvedConfig,
 }
 
 impl RunnerRef {
     fn load(base: &Path, path: &Path, working_dir: &Path) -> Result<Self, AdapterError> {
         let config_path = base.join(path);
-        // Keep the spelling users typed in diagnostics, and retain the lookup
-        // path so execution can detect a config replaced after discovery.
-        config_path.canonicalize().map_err(|error| {
-            AdapterError::new(format!(
-                "cannot locate configuration {}: {error}",
-                path.display()
-            ))
-        })?;
-        let config = load_config(&config_path)
-            .map_err(|error| AdapterError::new(format!("{}: {error}", config_path.display())))?;
+        let config = host::runner_config(&config_path, path)?;
         Ok(Self {
             config_path,
             working_dir: working_dir.to_owned(),
@@ -104,7 +91,11 @@ impl RunnerRef {
         &self.config
     }
 
-    pub(crate) fn refresh(&self) -> Result<Self, AdapterError> {
+    pub fn working_dir(&self) -> &Path {
+        &self.working_dir
+    }
+
+    pub fn refresh(&self) -> Result<Self, AdapterError> {
         Self::load(&self.working_dir, &self.config_path, &self.working_dir)
     }
 }
@@ -122,12 +113,7 @@ pub struct DiscoveredRunner {
 
 impl Project {
     pub fn discover(invocation_dir: &Path) -> Result<Self, AdapterError> {
-        let root = host::git_worktree_root(invocation_dir).map_err(|error| {
-            AdapterError::new(format!(
-                "cannot discover an Adversary project from {}: {error}",
-                invocation_dir.display()
-            ))
-        })?;
+        let root = host::project_root(invocation_dir)?;
         Ok(Self { root })
     }
 
@@ -149,36 +135,10 @@ impl Project {
     /// Lists configured candidates without building or launching any runner.
     /// Keep a diagnostic on a broken entry so clients can still use its siblings.
     pub fn runners(&self) -> Result<Vec<DiscoveredRunner>, AdapterError> {
-        let adapters = self.root.join(".adv/adapters");
-        let mut selections = vec![RunnerSelection::Default];
-        match fs::read_dir(&adapters) {
-            Ok(entries) => {
-                let mut names = Vec::new();
-                let inspect_error = |error: io::Error| {
-                    AdapterError::new(format!("cannot list {}: {error}", adapters.display()))
-                };
-                for entry in entries {
-                    let entry = entry.map_err(inspect_error)?;
-                    if entry.file_type().map_err(inspect_error)?.is_dir()
-                        && let Ok(name) = entry.file_name().into_string()
-                        && let Ok(name) = AdapterName::parse(name)
-                    {
-                        names.push(name);
-                    }
-                }
-                names.sort_unstable();
-                selections.extend(names.into_iter().map(RunnerSelection::Named));
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(AdapterError::new(format!(
-                    "cannot list {}: {error}",
-                    adapters.display()
-                )));
-            }
-        }
+        let names = host::adapter_names(&self.root)?;
+        let selections = std::iter::once(RunnerSelection::Default)
+            .chain(names.into_iter().map(RunnerSelection::Named));
         Ok(selections
-            .into_iter()
             .map(|selection| DiscoveredRunner {
                 runner: self.resolve(&selection),
                 selection,

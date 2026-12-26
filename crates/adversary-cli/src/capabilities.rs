@@ -84,7 +84,7 @@ fn inspect_built(
 ) -> Result<InspectedRunner, AdapterError> {
     let output = host::describe_runner(
         &built.executable,
-        &runner.working_dir,
+        runner.working_dir(),
         runner.config_path(),
         &built.source_snapshot,
         timeouts.run,

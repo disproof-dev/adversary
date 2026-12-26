@@ -20,9 +20,9 @@ pub(crate) use bundle::{FailureFiles, publish_bundle};
 #[cfg(test)]
 pub(crate) use source::git;
 #[cfg(feature = "cli-host")]
-pub use source::git_tracks_regular_file;
+pub(crate) use source::git_tracks_regular_file;
 #[cfg(feature = "cli-host")]
-pub use source::git_worktree_root;
+pub(crate) use source::git_worktree_root;
 pub use source::{check_wrapper_source, current_provenance};
 pub(crate) use source::{clean_target_commit, read_adapter_input, read_input};
 

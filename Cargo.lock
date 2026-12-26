@@ -17,9 +17,7 @@ dependencies = [
  "clap",
  "flate2",
  "owo-colors",
- "serde",
  "serde_json",
- "serde_path_to_error",
  "tar",
 ]
 

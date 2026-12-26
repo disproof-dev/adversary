@@ -1,11 +1,11 @@
 use std::{
     ffi::OsString,
-    fs, io,
     path::{Path, PathBuf},
 };
 
 pub use crate::runner::{ReplayArgs, RunnerCommand, ShrinkArgs, TestArgs, VerifyArgs};
 use adversary_core::AdapterError;
+use adversary_host::workspace as host;
 
 use crate::project::{RunnerRef, RunnerSelection};
 
@@ -24,22 +24,19 @@ impl RunRequest {
         command: RunnerCommand,
     ) -> Result<Self, AdapterError> {
         command.validate_options()?;
-        let invocation_dir = invocation_dir.canonicalize().map_err(|error| {
-            AdapterError::new(format!(
-                "cannot locate invocation directory {}: {error}",
-                invocation_dir.display()
-            ))
-        })?;
+        let invocation_dir = host::invocation_directory(invocation_dir)?;
         let runner = selection.resolve(&invocation_dir)?;
         match &command {
             RunnerCommand::Verify(_) => {}
             RunnerCommand::Test(options) => {
-                validate_output(&invocation_dir, options.output.as_deref())?;
+                host::validate_output(&invocation_dir, options.output.as_deref())?;
             }
-            RunnerCommand::Replay(options) => validate_failure(&invocation_dir, &options.failure)?,
+            RunnerCommand::Replay(options) => {
+                host::validate_failure(&invocation_dir, &options.failure)?
+            }
             RunnerCommand::Shrink(options) => {
-                validate_failure(&invocation_dir, &options.failure)?;
-                validate_output(&invocation_dir, options.output.as_deref())?;
+                host::validate_failure(&invocation_dir, &options.failure)?;
+                host::validate_output(&invocation_dir, options.output.as_deref())?;
             }
         }
         Ok(Self {
@@ -98,7 +95,7 @@ impl RunRequest {
 
     fn child_path(&self, path: &Path) -> PathBuf {
         // The legacy runner echoes explicit paths in its JSON report.
-        if self.invocation_dir == self.runner.working_dir {
+        if self.invocation_dir == self.runner.working_dir() {
             path.to_owned()
         } else {
             self.invocation_dir.join(path)
@@ -106,49 +103,7 @@ impl RunRequest {
     }
 }
 
-fn push_number(args: &mut Vec<OsString>, flag: &str, value: impl ToString) {
+fn push_number(args: &mut Vec<OsString>, flag: &str, value: impl Into<u64>) {
     args.push(flag.into());
-    args.push(value.to_string().into());
-}
-
-fn validate_failure(invocation_dir: &Path, path: &Path) -> Result<(), AdapterError> {
-    let metadata = fs::metadata(invocation_dir.join(path)).map_err(|error| {
-        AdapterError::new(format!("cannot read failure {}: {error}", path.display()))
-    })?;
-    if !metadata.is_file() {
-        return Err(AdapterError::new(format!(
-            "failure must be a file: {}",
-            path.display()
-        )));
-    }
-    Ok(())
-}
-
-fn validate_output(invocation_dir: &Path, path: Option<&Path>) -> Result<(), AdapterError> {
-    let Some(path) = path else { return Ok(()) };
-    if path.as_os_str().is_empty() {
-        return Err(AdapterError::new("output directory must not be empty"));
-    }
-    let destination = invocation_dir.join(path);
-    // The runner still enforces no-overwrite at publication time.
-    match fs::symlink_metadata(&destination) {
-        Ok(_) => Err(AdapterError::new(format!(
-            "output directory already exists: {}",
-            path.display()
-        ))),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            if destination.parent().is_some_and(Path::is_dir) {
-                Ok(())
-            } else {
-                Err(AdapterError::new(format!(
-                    "output directory parent must exist: {}",
-                    path.display()
-                )))
-            }
-        }
-        Err(error) => Err(AdapterError::new(format!(
-            "cannot inspect output directory {}: {error}",
-            path.display()
-        ))),
-    }
+    args.push(value.into().to_string().into());
 }

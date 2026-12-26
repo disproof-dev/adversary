@@ -20,6 +20,13 @@ pub use storage::{FailureBundle, load_failure_bundle, write_failure_bundle, writ
 
 #[cfg(feature = "cli-host")]
 pub use host::{
-    RunnerTimeouts, build_runner, describe_runner, generate_runner_lockfile,
-    git_tracks_regular_file, git_worktree_root, publish_scaffold, run_runner, write_stderr,
+    RunnerTimeouts, build_runner, describe_runner, generate_runner_lockfile, publish_scaffold,
+    run_runner, write_stderr,
 };
+#[cfg(feature = "cli-host")]
+pub mod catalog;
+#[cfg(feature = "cli-host")]
+pub mod project;
+
+#[cfg(feature = "cli-host")]
+pub mod workspace;
