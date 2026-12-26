@@ -49,7 +49,7 @@ impl Fixture {
     }
 }
 
-fn property(id: &str, source_refs: Value) -> Value {
+fn property(id: &str, source_refs: &Value) -> Value {
     json!({
         "id": id,
         "statement": "Each operation is applied at most once.",
@@ -71,12 +71,12 @@ fn reads_ordered_properties_and_checks_literal_tracked_references() {
     fixture.git(&["add", "--", "docs"]);
     fs::write(docs.join("draft.md"), "Untracked draft.").unwrap();
 
-    let mut second = property("another-check", json!([]));
+    let mut second = property("another-check", &json!([]));
     second["assumptions"] = json!([]);
     let catalog = fixture.load(&json!({
         "schema": 1,
         "properties": [
-            property("once", json!([{"path": tracked, "anchor": "Future heading"}, {"path": tracked}])),
+            property("once", &json!([{"path": tracked, "anchor": "Future heading"}, {"path": tracked}])),
             second
         ]
     }).to_string()).unwrap();
@@ -105,7 +105,7 @@ fn reads_ordered_properties_and_checks_literal_tracked_references() {
     ] {
         let error = fixture
             .load(
-                &json!({"schema": 1, "properties": [property("once", json!([{"path": path}]))]})
+                &json!({"schema": 1, "properties": [property("once", &json!([{"path": path}]))]})
                     .to_string(),
             )
             .unwrap_err();
@@ -118,7 +118,7 @@ fn reads_ordered_properties_and_checks_literal_tracked_references() {
         fixture.git(&["add", "--", "docs/link.md"]);
         let input = json!({
             "schema": 1,
-            "properties": [property("once", json!([{"path": "docs/link.md"}]))],
+            "properties": [property("once", &json!([{"path": "docs/link.md"}]))],
         });
         let error = fixture.load(&input.to_string()).unwrap_err();
         assert_eq!(error.field, "properties[0].source_refs[0].path");
@@ -179,18 +179,18 @@ fn rejects_malformed_catalogs_with_file_and_field_diagnostics() {
 #[test]
 fn rejects_invalid_property_values_and_paths() {
     let fixture = Fixture::new();
-    let valid = property("once", json!([]));
+    let valid = property("once", &json!([]));
     let mut bad_statement = valid.clone();
     bad_statement["statement"] = json!(" ");
     let mut bad_assumption = valid.clone();
     bad_assumption["assumptions"] = json!(["\t"]);
     for (properties, field) in [
-        (json!([property("Invalid", json!([]))]), "properties[0].id"),
+        (json!([property("Invalid", &json!([]))]), "properties[0].id"),
         (json!([valid, valid]), "properties[1].id"),
         (json!([bad_statement]), "properties[0].statement"),
         (json!([bad_assumption]), "properties[0].assumptions[0]"),
         (
-            json!([property("once", json!([{"path": "doc", "anchor": " "}]))]),
+            json!([property("once", &json!([{"path": "doc", "anchor": " "}]))]),
             "properties[0].source_refs[0].anchor",
         ),
     ] {
@@ -210,7 +210,7 @@ fn rejects_invalid_property_values_and_paths() {
     ] {
         let error = fixture
             .load(
-                &json!({"schema": 1, "properties": [property("once", json!([{"path": path}]))]})
+                &json!({"schema": 1, "properties": [property("once", &json!([{"path": path}]))]})
                     .to_string(),
             )
             .unwrap_err();
@@ -228,4 +228,12 @@ fn rejects_invalid_property_values_and_paths() {
             .message
             .contains("1 MiB")
     );
+}
+
+#[test]
+fn a_catalog_without_source_references_needs_no_git_checkout() {
+    let fixture = Fixture::new();
+    let input = json!({"schema": 1, "properties": [property("once", &json!([]))]});
+    let catalog = fixture.load(&input.to_string()).unwrap();
+    assert_eq!(catalog.properties[0].id, "once");
 }

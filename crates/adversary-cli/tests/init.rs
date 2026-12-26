@@ -941,3 +941,43 @@ fn assert_named_reproduction(nested: &Path) {
         original_bundle.failure,
     );
 }
+
+#[test]
+fn discovery_keeps_default_first_and_sorts_only_valid_directories() {
+    let directory = test_directory();
+    let root = directory.path();
+    let status = Command::new("git")
+        .current_dir(root)
+        .args(["init", "--quiet", "--template="])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let project = Project::discover(root).unwrap();
+    let initial = project.runners().unwrap();
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0].selection, RunnerSelection::Default);
+
+    let adapters = root.join(".adv/adapters");
+    fs::create_dir_all(&adapters).unwrap();
+    for name in ["zulu", "sessions", "Invalid", "default", "alpha"] {
+        fs::create_dir(adapters.join(name)).unwrap();
+    }
+    fs::write(adapters.join("file"), b"").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("alpha", adapters.join("link")).unwrap();
+
+    let selections = project
+        .runners()
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.selection)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        selections,
+        [
+            RunnerSelection::Default,
+            RunnerSelection::Named(AdapterName::parse("alpha".into()).unwrap()),
+            RunnerSelection::Named(AdapterName::parse("zulu".into()).unwrap()),
+        ]
+    );
+}
