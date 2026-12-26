@@ -72,6 +72,17 @@ resolves the lockfile offline, so prepare the shared dependencies first.
 Implement and commit the new adapter, then run `adv verify --adapter storage`
 or add `--adapter storage` to the other runner commands.
 
+## Rust crate layout
+
+- [adversary-core](crates/adversary-core/src/lib.rs) owns seeded execution, verification, replay, shrinking and trace identity. It has no dependency on either host or CLI.
+- [adversary-host](crates/adversary-host/src/lib.rs) owns configuration files, Git snapshots, clocks and bundle storage. Its `cli-host` feature adds project discovery, scaffolding and runner processes.
+- [adversary-cli](crates/adversary-cli/src/lib.rs) parses commands and coordinates the host and engine. Generated runners include only the [runner entry point](crates/adversary-cli/src/runner.rs) from this crate.
+
+When updating a hand-written runner, use `adversary_cli::runner::run::<Target>()` in
+`main` and import config, provenance and bundle I/O from `adversary_host`.
+The `Adapter` trait stays in `adversary_core`. Existing projects can keep their
+vendored sources and lockfiles. Changing those inputs changes strict replay identity.
+
 ## Project status
 
 The Rust CLI supports default and named runners, verification, seeded
@@ -83,5 +94,6 @@ has a frontend starter, and artifact browsing is tracked in the delivery plan.
 - [Adapter authoring guide](crates/adversary-cli/templates/STARTUP.md)
 - [Product spec](adv-spec.md) and [delivery tracker](tasks.md)
 
-Run `cargo fmt --all -- --check` and `cargo test --workspace --locked` from
+Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked`
+and `cargo test --workspace --locked` from
 the Adversary repository root when contributing changes.

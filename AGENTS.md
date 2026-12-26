@@ -28,7 +28,7 @@ A retry timer illustrates the boundary. A target adapter can represent expiry as
 - Keep Cargo invocation, provider calls, UI rendering and future adapter transports on the host side. Report transport failures as infrastructure errors. If a mutating request loses its reply, treat its outcome as unknown. Recover from a known state before retrying.
 - Validate input versions, sizes, provenance and trace identity at the boundary. Preserve the distinction between a property violation, an illegal replay action and a failed host operation. Publish complete artifacts without overwriting evidence from another run.
 
-Current implementations show the boundaries in practice. [Engine](crates/adversary-core/src/engine.rs) · [Adapter](crates/adversary-core/src/adapter.rs) · [Host](crates/adversary-core/src/host.rs) · [Canonical encoding](crates/adversary-core/src/canonical.rs)
+Current implementations show the boundaries in practice. [Engine](crates/adversary-core/src/engine.rs) · [Adapter](crates/adversary-core/src/adapter.rs) · [Host](crates/adversary-host/src/host.rs) · [Canonical encoding](crates/adversary-core/src/canonical.rs)
 
 ## Check the behavior you changed
 

@@ -16,14 +16,15 @@
 
 ## 2. Ownership inside this repository
 
-Paths in this table are the proposed implementation boundaries. Modules can be added incrementally. The Rust runner and its vendored core must still build offline without Studio or an AI runtime.
+Paths in this table are the proposed implementation boundaries. Modules can be added incrementally. The Rust runner and its vendored dependencies must still build offline without Studio or an AI runtime.
 
 | Location | Responsibility |
 |---|---|
 | `crates/adversary-core/src/{adapter,engine,verify,replay,shrink}.rs` | Adapter authoring API, resolved check selection, deterministic execution and the existing algorithms. Carry identical check scope into every fresh adapter, including verification repetitions and shrink candidates. |
-| `crates/adversary-core/src/{config,artifact,trace,storage,provenance}.rs` | Typed configs, schema dispatch, trace encoding, bundle validation, canonical hashes and source identity. Provide reusable read-only decoders. |
-| `crates/adversary-core/src/cli.rs` | Target runner entry point. Dispatch to shared typed operations. Keep output JSON and exit codes usable by today's callers. |
-| `crates/adversary-cli/src/lib.rs` and sibling modules `project`, `request`, `execute` | Proposed host SDK for discovering runners, describing checks, validating requests, building/delegating and reporting output. Extract existing wrapper behavior here. Embedded clients can consume the library. |
+| `crates/adversary-core/src/{artifact,trace,canonical}.rs` | Failure validation, trace encoding and canonical hashes over ordinary values. |
+| `crates/adversary-host/src/` | Runtime effects, config loading, project discovery, source identity, runner processes and bundle storage. The `cli-host` feature enables wrapper operations. |
+| `crates/adversary-cli/src/runner.rs` | Target runner entry point. Dispatch to shared typed operations. Keep output JSON and exit codes usable by today's callers. |
+| `crates/adversary-cli/src/lib.rs` and sibling modules `capabilities`, `request`, `execute` | Orchestrate runner inspection, validate typed command requests and delegate execution. Re-export project discovery and catalogs for embedded clients. |
 | `crates/adversary-cli/src/main.rs` and `src/tui/` | Argument routing, terminal lifecycle and forms. Both the flags and forms submit the same typed request to the host SDK. |
 | `crates/adversary-cli/templates/` and `build.rs` | Target-project scaffold, pinned engine bundle, shared guide, property and report templates. Generate explicit input paths including vendored files. |
 | `crates/adversary-studio/` | Proposed local read-only server. Use core decoders and the SDK's artifact discovery. Embed built UI assets for installed use. |
@@ -34,7 +35,7 @@ Paths in this table are the proposed implementation boundaries. Modules can be a
 
 ## 3. Layout inside a target repository
 
-The default runner works on its own. Named packages share the guide, toolchain and vendored core. Names use lowercase ASCII matching `^[a-z][a-z0-9_-]{0,63}$`. Reserve `default` for the root runner and `sessions` for session storage. Reject separators, traversal, collisions and existing destinations.
+The default runner works on its own. Named packages share the guide, toolchain and vendored crates. Names use lowercase ASCII matching `^[a-z][a-z0-9_-]{0,63}$`. Reserve `default` for the root runner and `sessions` for session storage. Reject separators, traversal, collisions and existing destinations.
 
 ```text
 .adv/
@@ -48,7 +49,10 @@ The default runner works on its own. Named packages share the guide, toolchain a
 ├── Cargo.toml
 ├── Cargo.lock                 # Cargo-generated, tracked after dependency setup
 ├── rust-toolchain.toml
-├── vendor/adversary-core/
+├── vendor/
+│   ├── adversary-core/
+│   ├── adversary-host/
+│   └── adversary-cli/         # target runner entry point only
 ├── src/
 │   ├── main.rs
 │   ├── adapter.rs
@@ -68,7 +72,7 @@ The default runner works on its own. Named packages share the guide, toolchain a
     └── sessions/<session-id>/session.json
 ```
 
-Each scaffolded runner is an independent Cargo workspace with one binary and its own lockfile. The named runner's dependency points to `../../vendor/adversary-core`. Generate a named runner in a sibling temporary directory and publish it once complete, with the same no-overwrite behavior as init. A second init preserves existing work. Legacy default artifact roots and explicit config paths continue to resolve from their actual configs.
+Each scaffolded runner is an independent Cargo workspace with one binary and its own lockfile. Named runners use shared path dependencies under `../../vendor/`. In older projects with only `adversary-core`, named runners use that crate’s bundled entry point. Generate a named runner in a sibling temporary directory and publish it once complete, with the same no-overwrite behavior as init. A second init preserves existing work. Legacy default artifact roots and explicit config paths continue to resolve from their actual configs.
 
 `adv adapter add NAME` finds the Git root from the invocation directory and uses the shared files created by `adv init`. It generates the named runner's lockfile offline using the shared toolchain before publishing. The default runner can still be unfinished and does not need a lockfile. If the pinned toolchain or dependency cache is missing, report how to prepare them and leave the name available for retry. On success, print the adapter source path and the named verify command.
 
@@ -360,8 +364,8 @@ Introduce read support before new writers. Existing `.adv/adv.json`, explicit co
 
 ### Source of truth for existing behavior
 
-- CLI defaults, persisted test/shrink summaries and replay/verify stdout payloads. [Runner CLI](crates/adversary-core/src/cli.rs)
+- CLI defaults, persisted test/shrink summaries and replay/verify stdout payloads. [Runner CLI](crates/adversary-cli/src/runner.rs)
 - Wrapper build, delegation and single-binary resolution. [Global CLI](crates/adversary-cli/src/main.rs)
 - Current simulation, determinism and reproduction contracts. [Engine](crates/adversary-core/src/engine.rs) · [Verification](crates/adversary-core/src/verify.rs) · [Replay](crates/adversary-core/src/replay.rs) · [Shrinking](crates/adversary-core/src/shrink.rs)
-- Current config, artifact validation and clean source identity. [Config](crates/adversary-core/src/config.rs) · [Failure type](crates/adversary-core/src/artifact.rs) · [Bundle storage](crates/adversary-core/src/storage.rs) · [Provenance](crates/adversary-core/src/provenance.rs)
+- Current config, artifact validation and clean source identity. [Config](crates/adversary-host/src/config.rs) · [Failure type](crates/adversary-core/src/artifact.rs) · [Bundle storage](crates/adversary-host/src/storage.rs) · [Provenance](crates/adversary-host/src/provenance.rs)
 - Generated setup instructions and a real on-disk test fixture. [Startup guide](crates/adversary-cli/templates/STARTUP.md) · [Golden failure](examples/fixture/tests/golden/duplicate_apply/failure.json)
