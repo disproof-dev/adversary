@@ -51,7 +51,7 @@ impl RunRequest {
     }
 
     pub(crate) fn runner_arguments(&self) -> Vec<OsString> {
-        let mut args = vec![OsString::from("--config"), self.runner.config_path().into()];
+        let mut args = Vec::new();
         match &self.command {
             RunnerCommand::Verify(options) => {
                 args.push("verify".into());

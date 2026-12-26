@@ -74,7 +74,7 @@ pub fn print_terminal_stderr(message: fmt::Arguments<'_>) {
 }
 
 #[cfg(feature = "cli-host")]
-pub fn write_stderr(bytes: &[u8]) -> Result<(), AdapterError> {
+pub(crate) fn write_stderr(bytes: &[u8]) -> Result<(), AdapterError> {
     io::stderr()
         .write_all(bytes)
         .map_err(|error| AdapterError::new(error.to_string()))
@@ -176,7 +176,7 @@ fn temporary_directory(parent: &Path, prefix: &str) -> io::Result<PathBuf> {
 }
 
 #[cfg(feature = "cli-host")]
-pub struct RunnerTimeouts {
+pub(crate) struct RunnerTimeouts {
     pub build: std::time::Duration,
     pub run: std::time::Duration,
 }
@@ -192,7 +192,7 @@ impl RunnerTimeouts {
 }
 
 #[cfg(feature = "cli-host")]
-pub fn build_runner(
+pub(crate) fn build_runner(
     manifest: &Path,
     timeout: std::time::Duration,
 ) -> Result<process::Output, AdapterError> {
@@ -232,7 +232,7 @@ pub fn generate_runner_lockfile(directory: &Path) -> Result<process::Output, Ada
 }
 
 #[cfg(feature = "cli-host")]
-pub fn describe_runner(
+pub(crate) fn describe_runner(
     executable: &Path,
     working_dir: &Path,
     config: &Path,
@@ -254,9 +254,10 @@ pub fn describe_runner(
 }
 
 #[cfg(feature = "cli-host")]
-pub fn run_runner(
+pub(crate) fn run_runner(
     executable: &Path,
     working_dir: &Path,
+    config: &Path,
     arguments: &[std::ffi::OsString],
     expected_source: &str,
     timeout: std::time::Duration,
@@ -264,6 +265,8 @@ pub fn run_runner(
     let mut child = watchdog::spawn(
         process::Command::new(executable)
             .current_dir(working_dir)
+            .arg("--config")
+            .arg(config)
             .args(arguments)
             .env("ADVERSARY_EXPECTED_SOURCE", expected_source),
     )?;

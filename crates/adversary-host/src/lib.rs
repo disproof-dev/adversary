@@ -19,14 +19,12 @@ pub use provenance::{capture_provenance, hash_adapter_inputs};
 pub use storage::{FailureBundle, load_failure_bundle, write_failure_bundle, write_summary_bundle};
 
 #[cfg(feature = "cli-host")]
-pub use host::{
-    RunnerTimeouts, build_runner, describe_runner, generate_runner_lockfile, publish_scaffold,
-    run_runner, write_stderr,
-};
-#[cfg(feature = "cli-host")]
 pub mod catalog;
 #[cfg(feature = "cli-host")]
 pub mod project;
-
+#[cfg(feature = "cli-host")]
+pub mod runner;
 #[cfg(feature = "cli-host")]
 pub mod workspace;
+#[cfg(feature = "cli-host")]
+pub use host::{generate_runner_lockfile, publish_scaffold};
