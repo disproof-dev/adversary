@@ -205,15 +205,7 @@ fn discovery_replay_and_shrink_preserve_the_original_bundle() {
 
     let original_bytes = repository.bundle_bytes("original");
 
-    for _ in 0..2 {
-        let replay = repository.run(&["replay", "artifacts/original/failure.json"]);
-
-        assert_code(&replay, 1);
-        assert_eq!(
-            stdout_json(&replay)["report"]["outcome"],
-            json!("violation")
-        );
-    }
+    assert_original_replays(&repository);
 
     let shrink = repository.run(&[
         "shrink",
@@ -254,6 +246,18 @@ fn discovery_replay_and_shrink_preserve_the_original_bundle() {
 
     assert_code(&dirty_replay, 2);
     assert!(String::from_utf8_lossy(&dirty_replay.stderr).contains("modified or untracked"));
+}
+
+fn assert_original_replays(repository: &TestRepository) {
+    for _ in 0..2 {
+        let replay = repository.run(&["replay", "artifacts/original/failure.json"]);
+
+        assert_code(&replay, 1);
+        assert_eq!(
+            stdout_json(&replay)["report"]["outcome"],
+            json!("violation")
+        );
+    }
 }
 
 #[test]

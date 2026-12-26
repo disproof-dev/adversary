@@ -50,37 +50,7 @@ pub fn shrink<A: Adapter>(
         require_confirmation::<A>(original, current)?;
     }
 
-    let mut best = original.clone();
-    let mut attempts = 0;
-
-    // Try contiguous chunks, starting at approximately half the sequence.
-    let mut chunk_size = (best.actions.len() / 2).max(2);
-
-    while chunk_size >= 2 && best.actions.len() >= 2 {
-        let mut start = 0;
-
-        while start < best.actions.len() && attempts < max_attempts {
-            let end = (start + chunk_size).min(best.actions.len());
-            let mut actions = best.actions.clone();
-            actions.drain(start..end);
-            attempts += 1;
-
-            if let Some(shorter) = evaluate_candidate::<A>(&best, actions)? {
-                best = shorter;
-
-                // Earlier removals may become possible after a reduction.
-                start = 0;
-            } else {
-                start = end;
-            }
-        }
-
-        if attempts == max_attempts {
-            break;
-        }
-
-        chunk_size /= 2;
-    }
+    let (mut best, mut attempts) = remove_chunks::<A>(original, max_attempts)?;
 
     // A complete unsuccessful single-deletion pass establishes
     // deletion-1-minimality. Restart after each accepted removal.
@@ -115,6 +85,45 @@ pub fn shrink<A: Adapter>(
         minimized: best,
         minimized_trace,
     })
+}
+
+fn remove_chunks<A: Adapter>(
+    original: &Failure,
+    max_attempts: u32,
+) -> Result<(Failure, u32), AdapterError> {
+    let mut best = original.clone();
+    let mut attempts = 0;
+
+    // Try contiguous chunks, starting at approximately half the sequence.
+    let mut chunk_size = (best.actions.len() / 2).max(2);
+
+    while chunk_size >= 2 && best.actions.len() >= 2 {
+        let mut start = 0;
+
+        while start < best.actions.len() && attempts < max_attempts {
+            let end = (start + chunk_size).min(best.actions.len());
+            let mut actions = best.actions.clone();
+            actions.drain(start..end);
+            attempts += 1;
+
+            if let Some(shorter) = evaluate_candidate::<A>(&best, actions)? {
+                best = shorter;
+
+                // Earlier removals may become possible after a reduction.
+                start = 0;
+            } else {
+                start = end;
+            }
+        }
+
+        if attempts == max_attempts {
+            break;
+        }
+
+        chunk_size /= 2;
+    }
+
+    Ok((best, attempts))
 }
 
 fn require_confirmation<A: Adapter>(

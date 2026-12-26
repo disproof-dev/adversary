@@ -14,27 +14,7 @@ use serde_json::json;
 fn main() -> Result<(), Box<dyn Error>> {
     let config = json!({"buggy": true});
 
-    let actions = [
-        Action::Propose,
-        Action::Deliver {
-            message: MessageId {
-                operation: 0,
-                to: 0,
-                attempt: 0,
-            },
-        },
-        Action::Retry {
-            operation: 0,
-            to: 0,
-        },
-        Action::Deliver {
-            message: MessageId {
-                operation: 0,
-                to: 0,
-                attempt: 1,
-            },
-        },
-    ];
+    let actions = golden_actions();
 
     let mut adapter = Fixture::new(42, &config)?;
     let mut trace = Trace::new(adapter.observe());
@@ -95,4 +75,28 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     host::print_stdout(format_args!("Wrote {}\n", destination.display()));
     Ok(())
+}
+
+fn golden_actions() -> [Action; 4] {
+    [
+        Action::Propose,
+        Action::Deliver {
+            message: MessageId {
+                operation: 0,
+                to: 0,
+                attempt: 0,
+            },
+        },
+        Action::Retry {
+            operation: 0,
+            to: 0,
+        },
+        Action::Deliver {
+            message: MessageId {
+                operation: 0,
+                to: 0,
+                attempt: 1,
+            },
+        },
+    ]
 }

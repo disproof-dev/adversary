@@ -266,56 +266,64 @@ fn execute_test<A: crate::Adapter>(
 
     if let Some(failure) = &failure {
         let mut confirmations = Vec::new();
-
-        for _ in 0..2 {
-            let confirmation = match crate::replay::<A>(failure, &before, crate::ReplayMode::Strict)
-            {
-                Ok(report) => report,
-                Err(error) => {
-                    return save_test_diagnostic(
-                        config,
-                        options.output,
-                        &campaign,
-                        &before,
-                        &confirmations,
-                        &format!("replay confirmation error: {error}"),
-                    );
-                }
-            };
-
-            let confirmed = confirmation.outcome == crate::Outcome::Violation;
-            let reason = confirmation.reason.clone();
-            confirmations.push(confirmation);
-
-            if !confirmed {
-                return save_test_diagnostic(
-                    config,
-                    options.output,
-                    &campaign,
-                    &before,
-                    &confirmations,
-                    &format!("discovered violation failed replay confirmation: {reason}"),
-                );
-            }
-        }
-
-        if let Err(error) = ensure_provenance_unchanged(config, &before) {
+        if let Err(reason) = confirm_test::<A>(config, failure, &before, &mut confirmations) {
             return save_test_diagnostic(
                 config,
                 options.output,
                 &campaign,
                 &before,
                 &confirmations,
-                &error.to_string(),
+                &reason,
             );
         }
     }
 
+    publish_test(
+        config,
+        options.output,
+        &campaign,
+        &before,
+        outcome,
+        failure.as_ref(),
+        started,
+    )
+}
+
+fn confirm_test<A: crate::Adapter>(
+    config: &crate::ResolvedConfig,
+    failure: &crate::Failure,
+    before: &crate::Provenance,
+    confirmations: &mut Vec<crate::ReplayReport>,
+) -> Result<(), String> {
+    for _ in 0..2 {
+        let confirmation = crate::replay::<A>(failure, before, crate::ReplayMode::Strict)
+            .map_err(|error| format!("replay confirmation error: {error}"))?;
+        let confirmed = confirmation.outcome == crate::Outcome::Violation;
+        let reason = confirmation.reason.clone();
+        confirmations.push(confirmation);
+        if !confirmed {
+            return Err(format!(
+                "discovered violation failed replay confirmation: {reason}"
+            ));
+        }
+    }
+    ensure_provenance_unchanged(config, before).map_err(|error| error.to_string())
+}
+
+fn publish_test(
+    config: &crate::ResolvedConfig,
+    requested: Option<PathBuf>,
+    campaign: &crate::CampaignReport,
+    before: &crate::Provenance,
+    outcome: crate::Outcome,
+    failure: Option<&crate::Failure>,
+    started: host::Stopwatch,
+) -> Result<u8, crate::AdapterError> {
     let (status, exit_code) = match outcome {
         crate::Outcome::Violation => ("confirmed_violation", 1),
         crate::Outcome::Pass | crate::Outcome::Exhausted => ("budget_complete", 0),
         crate::Outcome::InfraError => ("infra_error", 2),
-        _ => {
+        crate::Outcome::InvalidReplay | crate::Outcome::Nondeterministic => {
             return Err(crate::AdapterError::new("unexpected exploration outcome"));
         }
     };
@@ -324,7 +332,7 @@ fn execute_test<A: crate::Adapter>(
         "schema": 1,
         "command": "test",
         "status": status,
-        "provenance": &before,
+        "provenance": before,
         "config": &campaign.config,
         "target_config": &campaign.target_config,
         "runs_started": campaign.runs_started(),
@@ -338,9 +346,9 @@ fn execute_test<A: crate::Adapter>(
         },
     });
 
-    let destination = output_directory(config, options.output, "test")?;
+    let destination = output_directory(config, requested, "test")?;
 
-    if let Some(failure) = &failure {
+    if let Some(failure) = failure {
         let run = campaign
             .failing_run
             .as_ref()
@@ -410,7 +418,10 @@ fn execute_replay<A: crate::Adapter>(
     let exit_code = match report.outcome {
         crate::Outcome::Violation => 1,
         crate::Outcome::Pass => 0,
-        _ => 2,
+        crate::Outcome::Exhausted
+        | crate::Outcome::InvalidReplay
+        | crate::Outcome::Nondeterministic
+        | crate::Outcome::InfraError => 2,
     };
 
     host::write_json(&serde_json::json!({
