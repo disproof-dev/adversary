@@ -26,3 +26,6 @@ rustix = { version = "1.1", features = ["fs"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 atomicwrites = { version = "0.4.4", optional = true }
+
+[lints]
+workspace = true

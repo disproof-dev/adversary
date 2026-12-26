@@ -94,6 +94,10 @@ fn resolve_target(path: &Path) -> Result<PathBuf, AdapterError> {
             })?
             .join(path)
     };
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "ErrorKind is open-ended. Other I/O errors retain the OS diagnostic."
+    )]
     let resolve_error = |error: io::Error| match error.kind() {
         io::ErrorKind::NotFound => AdapterError::new(format!(
             "target directory does not exist: {}",

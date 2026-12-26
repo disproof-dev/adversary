@@ -6,3 +6,16 @@ resolver = "3"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+unreachable_patterns = "deny"
+
+[workspace.lints.clippy]
+too_many_lines = "deny"
+wildcard_enum_match_arm = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+exit = "deny"

@@ -9,7 +9,7 @@ These instructions apply throughout this repository. Read the relevant section o
 - Write ordinary functions with clear inputs, outputs and bounded work. Name counts, units and limits explicitly, such as `max_steps` and `duration_ms`. Validate counts and lengths before allocation. Use checked or widened arithmetic for products and conversions.
 - Keep the common path readable and give edge cases explicit outcomes. Introduce a trait when it represents a real boundary. A small function taking a value is usually enough to pass a clock reading, budget or already-read bytes.
 
-These conventions draw on TigerStyle's use of simple control flow, bounded work and assertions. [TigerStyle](https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/TIGER_STYLE.md)
+See [style.md](style.md) for the compact coding and review checklist adapted from TigerStyle.
 
 ## Keep simulation decisions reproducible
 
@@ -32,6 +32,6 @@ Current implementations show the boundaries in practice. [Engine](crates/adversa
 
 ## Check the behavior you changed
 
-Use the pinned Rust toolchain. For Rust changes, start with the affected crate or fixture. Use `cargo fmt --all -- --check` for formatting and `cargo test --workspace --locked` for workspace integration. When changing deterministic behavior, compare repeated executions and exact replay, including an initial-state failure or illegal action when relevant. Use the existing golden fixture to check compatibility. Explain any intentional wire-format or hash change and cover the old reader path.
+Use the pinned Rust toolchain. For Rust changes, start with the affected crate or fixture. Use `cargo fmt --all -- --check` for formatting, `cargo clippy --workspace --all-targets --locked` for linting and `cargo test --workspace --locked` for workspace integration. When changing deterministic behavior, compare repeated executions and exact replay, including an initial-state failure or illegal action when relevant. Use the existing golden fixture to check compatibility. Explain any intentional wire-format or hash change and cover the old reader path.
 
 For host changes, exercise the relevant partial failure, such as cancellation, an existing destination or an interrupted write. Record the command and outcome with the completed task. If a check could not run, record that explicitly. [Golden fixture](examples/fixture/tests/golden.rs) · [CLI integration tests](examples/fixture/tests/cli.rs)

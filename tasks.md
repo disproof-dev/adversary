@@ -13,6 +13,9 @@ Checked items here identify implementations and tests present in the tree. They 
 - [x] Default runner scaffold, offline locked wrapper build, clean-checkout provenance and host watchdog. [Wrapper](crates/adversary-cli/src/main.rs) · [Scaffold tests](crates/adversary-cli/tests/init.rs) · [Watchdog](crates/adversary-core/src/host/watchdog.rs)
 - [x] Add a [root README](README.md) with a fixture walkthrough and current setup instructions. Verified the documented fixture test, local `cargo install --locked`, default scaffolding, dependency setup, named scaffolding, and relative links.
 - [x] Document the [Adversary domain](domain.md). Compared the glossary with the Rust adapter, engine, trace and fixture. Verified the link with `test -s domain.md` and checked whitespace with `git diff --check -- tasks.md`.
+- [x] Add the [agent style guide](style.md) and link it from [AGENTS.md](AGENTS.md). Verified local links and the checks heading with Python and checked whitespace with `git diff --check`.
+- [x] Enforce [workspace Rust lints](Cargo.toml), the [Clippy 70-line limit](clippy.toml) and [rustfmt settings](rustfmt.toml). Split nine long functions and documented the counting rules in [style.md](style.md).
+  - Passed `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked` and `cargo test --workspace --locked`, including golden replay, shrink and existing-destination checks. Clippy still warns about the size of `ReviewedRun`. Temporary probes accepted 70 lines, rejected 71 and triggered all eight other lint errors.
 
 ## 1. Host SDK, discovery and scaffold
 
