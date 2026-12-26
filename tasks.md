@@ -66,6 +66,8 @@ Start discovery with legacy fixtures. New result views depend on §4. Spec §10.
 
 - [x] Scaffold the React, TypeScript and Vite frontend in the root pnpm workspace. Add shadcn components and a read-only run-list starter screen. See the [Studio README](studio/README.md).
   - Verified with `pnpm install --frozen-lockfile --offline`, `pnpm format:check`, `pnpm lint`, `pnpm typecheck` (TypeScript 7.0.2), and `pnpm build`. A loopback HTTP smoke check confirmed that Vite serves the HTML, React modules and compiled theme CSS.
+- [x] Configure [root TypeScript project discovery](tsconfig.json) and the [workspace TypeScript version in VS Code](.vscode/settings.json).
+  - Passed `pnpm install --frozen-lockfile` and `pnpm typecheck --verbose` with TypeScript 7.0.2. The workspace language server (`tsc --lsp --stdio`) resolved hover types in `App.tsx` and `vite.config.ts`. VS Code itself requires the current TypeScript 7 extension to use these settings.
 - [ ] Add `adv studio`, local server, embedded UI and explicit CI artifact import. Browse artifacts without a target checkout, build or provider login. Check overlapping roots, path escape and malformed sibling bundles.
 - [ ] Build the filtered run list, summary/diagnostic views, step timeline, state diff and optional display hints. Exercise initial-state violations, unknown dynamic fields, stale pointers and missing metrics.
 - [ ] Add source/reduced comparison, session links and read-only replay command copying. Handle missing or ambiguous sources, conflicting UUIDs, synthetic fixtures and unsupported schemas. Confirm refresh discovers completed publications and skips staging.
