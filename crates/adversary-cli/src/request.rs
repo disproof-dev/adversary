@@ -4,8 +4,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub use adversary_core::cli::{ReplayArgs, RunnerCommand, ShrinkArgs, TestArgs, VerifyArgs};
-use adversary_core::{AdapterError, host};
+pub use crate::runner::{ReplayArgs, RunnerCommand, ShrinkArgs, TestArgs, VerifyArgs};
+use adversary_core::AdapterError;
 
 use crate::project::{RunnerRef, RunnerSelection};
 
@@ -24,7 +24,7 @@ impl RunRequest {
         command: RunnerCommand,
     ) -> Result<Self, AdapterError> {
         command.validate_options()?;
-        let invocation_dir = host::canonicalize(invocation_dir).map_err(|error| {
+        let invocation_dir = invocation_dir.canonicalize().map_err(|error| {
             AdapterError::new(format!(
                 "cannot locate invocation directory {}: {error}",
                 invocation_dir.display()

@@ -7,7 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use adversary_core::{config::valid_identifier, host};
+use adversary_core::description::valid_identifier;
+use adversary_host as host;
 use serde::{Deserialize, Deserializer};
 
 use crate::project::RunnerRef;
@@ -68,7 +69,9 @@ impl std::error::Error for CatalogError {}
 /// Legacy runners may have no catalog. A present catalog must be valid.
 pub fn load_catalog(runner: &RunnerRef) -> Result<Option<PropertyCatalog>, CatalogError> {
     // Core resolves config-relative paths from the actual config file.
-    let config_path = host::canonicalize(runner.config_path())
+    let config_path = runner
+        .config_path()
+        .canonicalize()
         .map_err(|error| diagnostic(runner.config_path(), ".", error))?;
     let path = config_path.with_file_name("properties.json");
     let Some(bytes) = read_catalog(&path)? else {
@@ -182,7 +185,9 @@ fn valid_source_path(path: &str) -> bool {
 
 fn repository_root(directory: &Path) -> Result<PathBuf, String> {
     let root = host::git_worktree_root(directory).map_err(|error| error.to_string())?;
-    let configured = host::canonicalize(directory).map_err(|error| error.to_string())?;
+    let configured = directory
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
     if root != configured {
         return Err(format!(
             "target_root must be the Git repository root: {}",

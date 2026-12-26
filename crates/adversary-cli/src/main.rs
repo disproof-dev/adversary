@@ -8,7 +8,8 @@ use adversary_cli::{
     request::{RunRequest, RunnerCommand},
     scaffold::add_adapter,
 };
-use adversary_core::{AdapterError, host};
+use adversary_core::AdapterError;
+use adversary_host as host;
 use clap::builder::styling::{AnsiColor, Styles};
 use clap::{Arg, Args, CommandFactory, FromArgMatches, Parser, Subcommand, value_parser};
 use owo_colors::{OwoColorize, Style};
@@ -110,7 +111,7 @@ fn main() -> ExitCode {
                     ));
                 }
                 let name = AdapterName::parse(name)?;
-                let project = Project::discover(&current_directory()?)?;
+                let project = Project::discover(&host::current_directory()?)?;
                 let destination = add_adapter(&project, &name)?;
                 host::print_terminal_stdout(format_args!(
                     "{} {}/\nAdapter: {}\nAfter implementing it, run `adv verify --adapter {}`.\n",
@@ -129,7 +130,7 @@ fn main() -> ExitCode {
                     .or(cli.config);
                 let name = options.get_one::<String>("adapter").cloned();
                 let selection = RunnerSelection::from_options(config, name)?;
-                let request = RunRequest::new(&current_directory()?, &selection, command)?;
+                let request = RunRequest::new(&host::current_directory()?, &selection, command)?;
                 Ok(execute(&request)?.code())
             }
         });
@@ -142,11 +143,6 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
-}
-
-fn current_directory() -> Result<PathBuf, AdapterError> {
-    std::env::current_dir()
-        .map_err(|error| AdapterError::new(format!("cannot find current directory: {error}")))
 }
 
 fn initialize(options: &InitArgs, config_before_command: bool) -> Result<u8, AdapterError> {

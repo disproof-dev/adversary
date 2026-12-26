@@ -1,4 +1,4 @@
-//! Host access for the core build script, which Cargo compiles separately.
+//! Host access for the host build script, which Cargo compiles separately.
 
 use std::{env, process::Command};
 

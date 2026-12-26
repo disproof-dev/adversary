@@ -1,15 +1,15 @@
 use std::{collections::BTreeMap, path::Path};
 
-use adversary_core::{RunnerConfig, provenance::ENGINE_VERSION};
+use adversary_host::{RunnerConfig, provenance::ENGINE_VERSION};
 
-#[path = "../adversary-core/src/host/build/bundle.rs"]
+#[path = "../adversary-host/src/host/build/bundle.rs"]
 mod host;
 
 fn main() {
     host::write_scaffold(
         Path::new("templates"),
         Path::new("../../rust-toolchain.toml"),
-        Path::new("../adversary-core/Cargo.toml"),
+        Path::new("src/runner.rs"),
         ENGINE_VERSION,
         complete_runner_config,
     );
@@ -24,7 +24,7 @@ fn complete_runner_config(files: &mut BTreeMap<String, Vec<u8>>) {
     config.adapter_inputs.extend(
         files
             .keys()
-            .filter(|name| name.starts_with("vendor/adversary-core/"))
+            .filter(|name| name.starts_with("vendor/"))
             .cloned(),
     );
     config.validate().expect("validate scaffold config");

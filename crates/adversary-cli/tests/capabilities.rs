@@ -6,10 +6,10 @@ use adversary_cli::{
     project::{RunnerRef, RunnerSelection},
     request::{RunRequest, RunnerCommand, VerifyArgs},
 };
-use adversary_core::{RunnerConfig, host::TemporaryDirectory};
+use adversary_host::{RunnerConfig, TemporaryDirectory};
 use serde_json::json;
 
-#[path = "../../adversary-core/src/host/test_git.rs"]
+#[path = "../../adversary-host/src/host/test_git.rs"]
 mod test_git;
 
 const RUNNER: &str = r#"

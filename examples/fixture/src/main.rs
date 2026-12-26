@@ -1,3 +1,3 @@
 fn main() -> std::process::ExitCode {
-    adversary_core::cli::run::<adversary_fixture::Fixture>()
+    adversary_cli::runner::run::<adversary_fixture::Fixture>()
 }

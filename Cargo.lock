@@ -13,6 +13,7 @@ name = "adversary-cli"
 version = "0.1.0"
 dependencies = [
  "adversary-core",
+ "adversary-host",
  "clap",
  "flate2",
  "owo-colors",
@@ -26,17 +27,12 @@ dependencies = [
 name = "adversary-core"
 version = "0.1.0"
 dependencies = [
- "anstream",
- "atomicwrites",
- "clap",
  "ppv-lite86",
  "rand_chacha",
  "rand_core",
- "rustix 1.1.6",
  "serde",
  "serde_json",
  "sha2",
- "tar",
  "thiserror",
 ]
 
@@ -44,9 +40,26 @@ dependencies = [
 name = "adversary-fixture"
 version = "0.1.0"
 dependencies = [
+ "adversary-cli",
  "adversary-core",
+ "adversary-host",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "adversary-host"
+version = "0.1.0"
+dependencies = [
+ "adversary-core",
+ "anstream",
+ "atomicwrites",
+ "clap",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "tar",
 ]
 
 [[package]]

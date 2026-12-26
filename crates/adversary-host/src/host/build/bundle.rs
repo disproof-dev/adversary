@@ -13,15 +13,15 @@ use flate2::read::GzDecoder;
 pub fn write_scaffold(
     templates: &Path,
     toolchain: &Path,
-    manifest: &Path,
+    runner: &Path,
     version: &str,
     complete_config: impl FnOnce(&mut BTreeMap<String, Vec<u8>>),
 ) {
-    let core = manifest.parent().expect("core manifest has a parent");
+    let packages = ["adversary-core", "adversary-host"];
     for input in [
         templates,
         toolchain,
-        core,
+        runner,
         Path::new("../../Cargo.toml"),
         Path::new("../../Cargo.lock"),
     ] {
@@ -35,8 +35,17 @@ pub fn write_scaffold(
         "rust-toolchain.toml".into(),
         fs::read(toolchain).expect("read pinned toolchain configuration"),
     );
-    let package = package_core(manifest, version, &output);
-    read_package(&package, version, &mut files);
+    for name in packages {
+        let root = Path::new("..").join(name);
+        println!("cargo:rerun-if-changed={}", root.display());
+        let package = package_crate(&root.join("Cargo.toml"), name, version, &output);
+        read_package(&package, name, version, &mut files);
+    }
+    // Only the target runner entry point belongs in the vendored CLI.
+    files.insert(
+        "vendor/adversary-cli/src/runner.rs".into(),
+        fs::read(runner).expect("read runner entry point"),
+    );
     complete_config(&mut files);
 
     let archive = fs::File::create(output.join("scaffold.tar")).expect("create scaffold archive");
@@ -73,7 +82,7 @@ fn read_templates(root: &Path, directory: &Path, files: &mut BTreeMap<String, Ve
     }
 }
 
-fn package_core(manifest: &Path, version: &str, output: &Path) -> PathBuf {
+fn package_crate(manifest: &Path, name: &str, version: &str, output: &Path) -> PathBuf {
     let directory = output.join("cargo-package");
     let cargo = env::var_os("CARGO").expect("Cargo must provide its executable path");
     let result = Command::new(cargo)
@@ -91,22 +100,22 @@ fn package_core(manifest: &Path, version: &str, output: &Path) -> PathBuf {
         .arg("--target-dir")
         .arg(&directory)
         .output()
-        .expect("run Cargo packaging for adversary-core");
+        .expect("run Cargo packaging");
 
     assert!(
         result.status.success(),
-        "Cargo packaging for adversary-core failed: {}",
+        "Cargo packaging for {name} failed: {}",
         String::from_utf8_lossy(&result.stderr)
     );
     directory
         .join("package")
-        .join(format!("adversary-core-{version}.crate"))
+        .join(format!("{name}-{version}.crate"))
 }
 
-fn read_package(package: &Path, version: &str, files: &mut BTreeMap<String, Vec<u8>>) {
+fn read_package(package: &Path, name: &str, version: &str, files: &mut BTreeMap<String, Vec<u8>>) {
     let package = fs::File::open(package).expect("open Cargo package");
     let mut archive = tar::Archive::new(GzDecoder::new(package));
-    let package_root = format!("adversary-core-{version}");
+    let package_root = format!("{name}-{version}");
 
     for entry in archive.entries().expect("read Cargo package entries") {
         let mut entry = entry.expect("read Cargo package entry");
@@ -127,7 +136,7 @@ fn read_package(package: &Path, version: &str, files: &mut BTreeMap<String, Vec<
             continue;
         }
 
-        let name = Path::new("vendor/adversary-core").join(relative);
+        let name = Path::new("vendor").join(name).join(relative);
         let name = portable_path(&name);
         let mut contents = Vec::new();
         entry

@@ -2,7 +2,8 @@
 
 use std::process::Output;
 
-use adversary_core::{AdapterError, description::RunnerDescription, host};
+use adversary_core::{AdapterError, description::RunnerDescription};
+use adversary_host as host;
 
 use crate::{
     execute::{self, BuiltRunner, RunExit, RunnerIdentity},
@@ -29,7 +30,7 @@ impl RunnerCapabilities {
 /// Capability metadata bound to the runner configuration and source snapshot.
 #[derive(Debug, Clone)]
 pub struct InspectedRunner {
-    identity: RunnerIdentity,
+    identity: Box<RunnerIdentity>,
     capabilities: RunnerCapabilities,
 }
 
@@ -65,7 +66,7 @@ pub fn execute_reviewed(
     let runner = request.runner().refresh()?;
     let timeouts = host::RunnerTimeouts::from_environment()?;
     let built = execute::build(&runner, &timeouts)?;
-    if built.identity != reviewed.identity {
+    if built.identity != *reviewed.identity {
         let fresh = inspect_built(&runner, &built, &timeouts)?;
         if reviewed.capabilities.property_ids() != fresh.capabilities.property_ids()
             || reviewed.identity.config != fresh.identity.config
@@ -91,7 +92,7 @@ fn inspect_built(
     let capabilities = parse_description(output)?;
     built.ensure_identity()?;
     Ok(InspectedRunner {
-        identity: built.identity.clone(),
+        identity: Box::new(built.identity.clone()),
         capabilities,
     })
 }

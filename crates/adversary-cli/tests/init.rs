@@ -12,9 +12,9 @@ use adversary_cli::{
     catalog::load_catalog,
     project::{AdapterName, Project, RunnerSelection},
 };
-use adversary_core::host::TemporaryDirectory;
+use adversary_host::TemporaryDirectory;
 
-#[path = "../../adversary-core/src/host/test_git.rs"]
+#[path = "../../adversary-host/src/host/test_git.rs"]
 mod test_git;
 
 fn test_directory() -> TemporaryDirectory {
@@ -58,7 +58,7 @@ fn scaffold_snapshot(root: &Path) -> BTreeMap<String, Vec<u8>> {
         "ADAPTER_REPORT.md",
         "vendor/adversary-core/Cargo.toml",
         "vendor/adversary-core/Cargo.toml.orig",
-        "vendor/adversary-core/build.rs",
+        "vendor/adversary-host/build.rs",
         "vendor/adversary-core/src/lib.rs",
     ]
     .into_iter()
@@ -99,7 +99,12 @@ fn init_creates_scaffold_and_refuses_to_overwrite_it() {
     assert_eq!(config["target_root"], "..");
     assert_eq!(config["lockfile"], "Cargo.lock");
     let inputs = config["adapter_inputs"].as_array().unwrap();
-    for input in ["vendor/adversary-core/src/lib.rs", "properties.json"] {
+    for input in [
+        "vendor/adversary-core/src/lib.rs",
+        "vendor/adversary-host/src/lib.rs",
+        "vendor/adversary-cli/src/runner.rs",
+        "properties.json",
+    ] {
         assert!(inputs.contains(&Value::from(input)), "missing {input}");
     }
 
@@ -391,6 +396,7 @@ fn adapter_add_is_atomic_and_builds_with_shared_setup() {
     )
     .unwrap();
 
+    fs::write(shared.join("vendor/unrelated.txt"), "not an engine input").unwrap();
     assert_atomic_add(directory.path(), &shared, &nested);
     assert_storage_scaffold(&root, &shared, &nested);
     git(&["add", "."]);
@@ -513,7 +519,7 @@ fn assert_storage_scaffold(root: &Path, shared: &Path, nested: &Path) {
             .unwrap()
             .iter()
             .filter_map(Value::as_str)
-            .filter(|path| path.starts_with("vendor/adversary-core/"))
+            .filter(|path| path.starts_with("vendor/"))
             .map(str::to_owned)
             .collect::<Vec<_>>()
     };
@@ -894,7 +900,7 @@ fn assert_named_reproduction(nested: &Path) {
         ],
     );
     assert_code(&output, 1);
-    let original_bundle = adversary_core::load_failure_bundle(&nested.join(original)).unwrap();
+    let original_bundle = adversary_host::load_failure_bundle(&nested.join(original)).unwrap();
     assert!(original_bundle.failure.actions.is_empty());
     let minimized = "../.adv/artifacts/minimized named failure";
     let shrink = adv(
@@ -935,7 +941,7 @@ fn assert_named_reproduction(nested: &Path) {
     assert_code(&retry, 2);
     assert!(String::from_utf8_lossy(&retry.stderr).contains("output directory already exists"));
     assert_eq!(
-        adversary_core::load_failure_bundle(&nested.join(original))
+        adversary_host::load_failure_bundle(&nested.join(original))
             .unwrap()
             .failure,
         original_bundle.failure,

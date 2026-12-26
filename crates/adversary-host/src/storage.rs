@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::host;
-use crate::{AdapterError, Failure, Trace, TraceStep, canonical_json};
+use adversary_core::{AdapterError, Failure, Trace, TraceStep, canonical_json};
 
 /// Initial file-size policy, applied independently to each bundle file.
 pub const MAX_BUNDLE_FILE_BYTES: usize = 64 * 1024 * 1024;
@@ -36,7 +36,7 @@ pub fn load_failure_bundle(directory: &Path) -> Result<FailureBundle, AdapterErr
     let failure_text = read_bounded_text(&directory.join("failure.json"))?;
     let failure = Failure::from_json(&failure_text)?;
 
-    if failure.actions.len() > crate::engine::MAX_STEPS_PER_RUN as usize {
+    if failure.actions.len() > adversary_core::engine::MAX_STEPS_PER_RUN as usize {
         return Err(AdapterError::new(
             "saved failure exceeds the replay action limit",
         ));
@@ -186,7 +186,7 @@ pub fn write_failure_bundle<S: Serialize>(
     let summary_bytes =
         serde_json::to_vec_pretty(summary).map_err(|error| AdapterError::new(error.to_string()))?;
 
-    if failure.actions.len() > crate::engine::MAX_STEPS_PER_RUN as usize {
+    if failure.actions.len() > adversary_core::engine::MAX_STEPS_PER_RUN as usize {
         return Err(AdapterError::new("failure exceeds the replay action limit"));
     }
 

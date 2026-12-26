@@ -7,6 +7,11 @@ publish = false
 [workspace]
 
 [dependencies]
+adversary-cli = { path = "vendor/adversary-cli" }
 adversary-core = { path = "vendor/adversary-core" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
+
+# Cargo normalizes the packaged host's core dependency to a registry reference.
+[patch.crates-io]
+adversary-core = { path = "vendor/adversary-core" }

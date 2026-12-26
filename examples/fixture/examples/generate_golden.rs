@@ -5,10 +5,9 @@
 
 use std::{error::Error, path::PathBuf};
 
-use adversary_core::{
-    Adapter, Failure, Outcome, Provenance, ReplayMode, Trace, host, replay, write_failure_bundle,
-};
+use adversary_core::{Adapter, Failure, Outcome, Provenance, ReplayMode, Trace, replay};
 use adversary_fixture::{Action, Fixture, MessageId};
+use adversary_host::{self as host, write_failure_bundle};
 use serde_json::json;
 
 fn main() -> Result<(), Box<dyn Error>> {

@@ -5,7 +5,11 @@
 
 use std::path::PathBuf;
 
-use crate::host;
+use adversary_core::{
+    Adapter, AdapterError, CampaignReport, Failure, Outcome, Provenance, ReplayMode, ReplayReport,
+    RunConfig,
+};
+use adversary_host as host;
 
 use clap::{Args, Parser, Subcommand};
 
@@ -50,15 +54,19 @@ pub enum RunnerCommand {
 
 impl RunnerCommand {
     /// Validate options supplied by a host client before starting the runner.
-    pub fn validate_options(&self) -> Result<(), crate::AdapterError> {
+    pub fn validate_options(&self) -> Result<(), AdapterError> {
         match self {
-            Self::Verify(options) => crate::verify::validate_verification_budget(&options.budget())
-                .map_err(|error| crate::AdapterError::new(error.to_string())),
-            Self::Test(options) => crate::engine::validate_campaign_budget(&options.budget()),
+            Self::Verify(options) => {
+                adversary_core::verify::validate_verification_budget(&options.budget())
+                    .map_err(|error| AdapterError::new(error.to_string()))
+            }
+            Self::Test(options) => {
+                adversary_core::engine::validate_campaign_budget(&options.budget())
+            }
             Self::Replay(options) => validate_failure_path(&options.failure),
             Self::Shrink(options) => {
                 validate_failure_path(&options.failure)?;
-                crate::shrink::validate_attempt_budget(options.attempts)
+                adversary_core::shrink::validate_attempt_budget(options.attempts)
             }
         }
     }
@@ -88,8 +96,8 @@ pub struct VerifyArgs {
 }
 
 impl VerifyArgs {
-    fn budget(&self) -> crate::RunConfig {
-        crate::RunConfig {
+    fn budget(&self) -> RunConfig {
+        RunConfig {
             master_seed: self.seed,
             runs: self.seeds,
             max_steps: self.steps,
@@ -125,8 +133,8 @@ pub struct TestArgs {
 }
 
 impl TestArgs {
-    fn budget(&self) -> crate::RunConfig {
-        crate::RunConfig {
+    fn budget(&self) -> RunConfig {
+        RunConfig {
             master_seed: self.seed,
             runs: self.runs,
             max_steps: self.steps,
@@ -165,7 +173,7 @@ pub struct ShrinkArgs {
 }
 
 /// Entry point for a target-specific runner binary.
-pub fn run<A: crate::Adapter>() -> std::process::ExitCode {
+pub fn run<A: Adapter>() -> std::process::ExitCode {
     use std::process::ExitCode;
 
     let args = match RunnerArgs::try_parse_from(host::arguments()) {
@@ -182,13 +190,13 @@ pub fn run<A: crate::Adapter>() -> std::process::ExitCode {
     }
 }
 
-fn execute<A: crate::Adapter>(args: RunnerArgs) -> Result<u8, crate::AdapterError> {
-    let config = crate::load_config(&args.config)?;
+fn execute<A: Adapter>(args: RunnerArgs) -> Result<u8, AdapterError> {
+    let config = host::load_config(&args.config)?;
     let command = match args.command {
         RunnerEntry::Run(command) => command,
         RunnerEntry::Describe => {
             host::check_wrapper_source(&config)?;
-            host::write_json(&crate::description::RunnerDescription::current())?;
+            host::write_json(&adversary_core::description::RunnerDescription::current())?;
             return Ok(0);
         }
     };
@@ -198,13 +206,13 @@ fn execute<A: crate::Adapter>(args: RunnerArgs) -> Result<u8, crate::AdapterErro
 
             let run_config = options.budget();
 
-            let verification = crate::verify::<A>(&run_config, &config.target_config)
-                .map_err(|error| crate::AdapterError::new(error.to_string()))?;
+            let verification = adversary_core::verify::<A>(&run_config, &config.target_config)
+                .map_err(|error| AdapterError::new(error.to_string()))?;
 
             let after = host::current_provenance(&config)?;
 
             if before != after {
-                return Err(crate::AdapterError::new(
+                return Err(AdapterError::new(
                     "execution inputs changed during verification",
                 ));
             }
@@ -224,20 +232,20 @@ fn execute<A: crate::Adapter>(args: RunnerArgs) -> Result<u8, crate::AdapterErro
         }
 
         RunnerCommand::Test(options) => execute_test::<A>(&config, options),
-        RunnerCommand::Replay(options) => execute_replay::<A>(&config, options),
+        RunnerCommand::Replay(options) => execute_replay::<A>(&config, &options),
         RunnerCommand::Shrink(options) => execute_shrink::<A>(&config, options),
     }
 }
 
-fn execute_test<A: crate::Adapter>(
-    config: &crate::ResolvedConfig,
+fn execute_test<A: Adapter>(
+    config: &host::ResolvedConfig,
     options: TestArgs,
-) -> Result<u8, crate::AdapterError> {
+) -> Result<u8, AdapterError> {
     let before = host::current_provenance(config)?;
     let run_config = options.budget();
 
     let started = host::Stopwatch::start();
-    let campaign = crate::explore::<A>(&run_config, &config.target_config)?;
+    let campaign = adversary_core::explore::<A>(&run_config, &config.target_config)?;
 
     if let Err(error) = ensure_provenance_unchanged(config, &before) {
         return save_test_diagnostic(
@@ -254,10 +262,10 @@ fn execute_test<A: crate::Adapter>(
         .runs
         .last()
         .map(|run| run.outcome)
-        .ok_or_else(|| crate::AdapterError::new("campaign produced no run summaries"))?;
+        .ok_or_else(|| AdapterError::new("campaign produced no run summaries"))?;
 
-    let failure = if outcome == crate::Outcome::Violation {
-        Some(crate::Failure::from_campaign(&campaign, before.clone())?)
+    let failure = if outcome == Outcome::Violation {
+        Some(Failure::from_campaign(&campaign, before.clone())?)
     } else {
         None
     };
@@ -283,20 +291,20 @@ fn execute_test<A: crate::Adapter>(
         &before,
         outcome,
         failure.as_ref(),
-        started,
+        started.elapsed_seconds(),
     )
 }
 
-fn confirm_test<A: crate::Adapter>(
-    config: &crate::ResolvedConfig,
-    failure: &crate::Failure,
-    before: &crate::Provenance,
-    confirmations: &mut Vec<crate::ReplayReport>,
+fn confirm_test<A: Adapter>(
+    config: &host::ResolvedConfig,
+    failure: &Failure,
+    before: &Provenance,
+    confirmations: &mut Vec<ReplayReport>,
 ) -> Result<(), String> {
     for _ in 0..2 {
-        let confirmation = crate::replay::<A>(failure, before, crate::ReplayMode::Strict)
+        let confirmation = adversary_core::replay::<A>(failure, before, ReplayMode::Strict)
             .map_err(|error| format!("replay confirmation error: {error}"))?;
-        let confirmed = confirmation.outcome == crate::Outcome::Violation;
+        let confirmed = confirmation.outcome == Outcome::Violation;
         let reason = confirmation.reason.clone();
         confirmations.push(confirmation);
         if !confirmed {
@@ -309,20 +317,20 @@ fn confirm_test<A: crate::Adapter>(
 }
 
 fn publish_test(
-    config: &crate::ResolvedConfig,
+    config: &host::ResolvedConfig,
     requested: Option<PathBuf>,
-    campaign: &crate::CampaignReport,
-    before: &crate::Provenance,
-    outcome: crate::Outcome,
-    failure: Option<&crate::Failure>,
-    started: host::Stopwatch,
-) -> Result<u8, crate::AdapterError> {
+    campaign: &CampaignReport,
+    before: &Provenance,
+    outcome: Outcome,
+    failure: Option<&Failure>,
+    elapsed_seconds: f64,
+) -> Result<u8, AdapterError> {
     let (status, exit_code) = match outcome {
-        crate::Outcome::Violation => ("confirmed_violation", 1),
-        crate::Outcome::Pass | crate::Outcome::Exhausted => ("budget_complete", 0),
-        crate::Outcome::InfraError => ("infra_error", 2),
-        crate::Outcome::InvalidReplay | crate::Outcome::Nondeterministic => {
-            return Err(crate::AdapterError::new("unexpected exploration outcome"));
+        Outcome::Violation => ("confirmed_violation", 1),
+        Outcome::Pass | Outcome::Exhausted => ("budget_complete", 0),
+        Outcome::InfraError => ("infra_error", 2),
+        Outcome::InvalidReplay | Outcome::Nondeterministic => {
+            return Err(AdapterError::new("unexpected exploration outcome"));
         }
     };
 
@@ -335,9 +343,9 @@ fn publish_test(
         "target_config": &campaign.target_config,
         "runs_started": campaign.runs_started(),
         "steps_executed": campaign.steps_executed,
-        "elapsed_seconds": started.elapsed_seconds(),
+        "elapsed_seconds": elapsed_seconds,
         "runs": &campaign.runs,
-        "infrastructure_failure": if outcome == crate::Outcome::InfraError {
+        "infrastructure_failure": if outcome == Outcome::InfraError {
             campaign.failing_run.as_ref()
         } else {
             None
@@ -350,11 +358,11 @@ fn publish_test(
         let run = campaign
             .failing_run
             .as_ref()
-            .ok_or_else(|| crate::AdapterError::new("confirmed failure trace is missing"))?;
+            .ok_or_else(|| AdapterError::new("confirmed failure trace is missing"))?;
 
-        crate::write_failure_bundle(&destination, failure, &run.trace, &summary)?;
+        host::write_failure_bundle(&destination, failure, &run.trace, &summary)?;
     } else {
-        crate::write_summary_bundle(&destination, &summary)?;
+        host::write_summary_bundle(&destination, &summary)?;
     }
 
     host::write_json(&serde_json::json!({
@@ -369,22 +377,20 @@ fn publish_test(
     Ok(exit_code)
 }
 
-fn validate_failure_path(path: &std::path::Path) -> Result<(), crate::AdapterError> {
+fn validate_failure_path(path: &std::path::Path) -> Result<(), AdapterError> {
     if path.file_name() != Some(std::ffi::OsStr::new("failure.json")) {
-        return Err(crate::AdapterError::new(
+        return Err(AdapterError::new(
             "expected a path to a bundle's failure.json",
         ));
     }
     Ok(())
 }
 
-fn load_requested_failure(
-    path: &std::path::Path,
-) -> Result<crate::FailureBundle, crate::AdapterError> {
+fn load_requested_failure(path: &std::path::Path) -> Result<host::FailureBundle, AdapterError> {
     validate_failure_path(path)?;
     let directory = path
         .parent()
-        .ok_or_else(|| crate::AdapterError::new("failure path has no parent directory"))?;
+        .ok_or_else(|| AdapterError::new("failure path has no parent directory"))?;
 
     let directory = if directory.as_os_str().is_empty() {
         std::path::Path::new(".")
@@ -392,34 +398,34 @@ fn load_requested_failure(
         directory
     };
 
-    crate::load_failure_bundle(directory)
+    host::load_failure_bundle(directory)
 }
 
-fn execute_replay<A: crate::Adapter>(
-    config: &crate::ResolvedConfig,
-    options: ReplayArgs,
-) -> Result<u8, crate::AdapterError> {
+fn execute_replay<A: Adapter>(
+    config: &host::ResolvedConfig,
+    options: &ReplayArgs,
+) -> Result<u8, AdapterError> {
     let bundle = load_requested_failure(&options.failure)?;
     let before = host::current_provenance(config)?;
 
     let mode = if options.allow_target_mismatch {
-        crate::ReplayMode::AllowTargetMismatch
+        ReplayMode::AllowTargetMismatch
     } else {
-        crate::ReplayMode::Strict
+        ReplayMode::Strict
     };
 
     // Replay uses the artifact's recorded target configuration.
-    let report = crate::replay::<A>(&bundle.failure, &before, mode)?;
+    let report = adversary_core::replay::<A>(&bundle.failure, &before, mode)?;
 
     ensure_provenance_unchanged(config, &before)?;
 
     let exit_code = match report.outcome {
-        crate::Outcome::Violation => 1,
-        crate::Outcome::Pass => 0,
-        crate::Outcome::Exhausted
-        | crate::Outcome::InvalidReplay
-        | crate::Outcome::Nondeterministic
-        | crate::Outcome::InfraError => 2,
+        Outcome::Violation => 1,
+        Outcome::Pass => 0,
+        Outcome::Exhausted
+        | Outcome::InvalidReplay
+        | Outcome::Nondeterministic
+        | Outcome::InfraError => 2,
     };
 
     host::write_json(&serde_json::json!({
@@ -433,15 +439,15 @@ fn execute_replay<A: crate::Adapter>(
     Ok(exit_code)
 }
 
-fn execute_shrink<A: crate::Adapter>(
-    config: &crate::ResolvedConfig,
+fn execute_shrink<A: Adapter>(
+    config: &host::ResolvedConfig,
     options: ShrinkArgs,
-) -> Result<u8, crate::AdapterError> {
+) -> Result<u8, AdapterError> {
     let bundle = load_requested_failure(&options.failure)?;
     let before = host::current_provenance(config)?;
     let started = host::Stopwatch::start();
 
-    let report = crate::shrink::<A>(&bundle.failure, &before, options.attempts)?;
+    let report = adversary_core::shrink::<A>(&bundle.failure, &before, options.attempts)?;
 
     ensure_provenance_unchanged(config, &before)?;
 
@@ -461,7 +467,7 @@ fn execute_shrink<A: crate::Adapter>(
         "elapsed_seconds": started.elapsed_seconds(),
     });
 
-    crate::write_failure_bundle(
+    host::write_failure_bundle(
         &destination,
         &report.minimized,
         &report.minimized_trace,
@@ -482,10 +488,10 @@ fn execute_shrink<A: crate::Adapter>(
 }
 
 fn output_directory(
-    config: &crate::ResolvedConfig,
+    config: &host::ResolvedConfig,
     requested: Option<PathBuf>,
     command: &str,
-) -> Result<PathBuf, crate::AdapterError> {
+) -> Result<PathBuf, AdapterError> {
     if let Some(path) = requested {
         // Explicit CLI paths are relative to the invocation directory.
         // The parent must exist; the bundle writer rejects existing output.
@@ -496,11 +502,11 @@ fn output_directory(
 }
 
 fn ensure_provenance_unchanged(
-    config: &crate::ResolvedConfig,
-    expected: &crate::Provenance,
-) -> Result<(), crate::AdapterError> {
+    config: &host::ResolvedConfig,
+    expected: &Provenance,
+) -> Result<(), AdapterError> {
     if host::current_provenance(config)? != *expected {
-        return Err(crate::AdapterError::new(
+        return Err(AdapterError::new(
             "execution inputs changed during execution",
         ));
     }
@@ -509,13 +515,13 @@ fn ensure_provenance_unchanged(
 }
 
 fn save_test_diagnostic(
-    config: &crate::ResolvedConfig,
+    config: &host::ResolvedConfig,
     requested: Option<PathBuf>,
-    campaign: &crate::CampaignReport,
-    provenance: &crate::Provenance,
-    confirmations: &[crate::ReplayReport],
+    campaign: &CampaignReport,
+    provenance: &Provenance,
+    confirmations: &[ReplayReport],
     reason: &str,
-) -> Result<u8, crate::AdapterError> {
+) -> Result<u8, AdapterError> {
     let destination = output_directory(config, requested, "test-diagnostic")?;
 
     let summary = serde_json::json!({
@@ -529,7 +535,7 @@ fn save_test_diagnostic(
         "confirmation_reports": confirmations,
     });
 
-    crate::write_summary_bundle(&destination, &summary)?;
+    host::write_summary_bundle(&destination, &summary)?;
 
     host::write_json(&serde_json::json!({
         "schema": 1,
@@ -564,7 +570,7 @@ mod tests {
             panic!("expected test command");
         };
 
-        let defaults = crate::RunConfig::default();
+        let defaults = RunConfig::default();
         assert_eq!(args.runs, defaults.runs);
         assert_eq!(args.steps, defaults.max_steps);
         assert_eq!(args.seed, defaults.master_seed);
@@ -590,7 +596,10 @@ mod tests {
             panic!("expected shrink command");
         };
 
-        assert_eq!(args.attempts, crate::shrink::DEFAULT_SHRINK_ATTEMPTS);
+        assert_eq!(
+            args.attempts,
+            adversary_core::shrink::DEFAULT_SHRINK_ATTEMPTS
+        );
         assert!(args.output.is_none());
     }
 

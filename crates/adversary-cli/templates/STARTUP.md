@@ -65,9 +65,9 @@ Never weaken an invariant merely to make a failure disappear.
 The generated adapter intentionally returns a not-implemented error.
 Replace every placeholder before claiming readiness. Report status as
 ready, unsupported, or blocked, supported by actual verification results.
-The runner uses the copy of `adversary-core` bundled in `vendor/adversary-core`.
-Commit that directory with the adapter so verification and replay can identify
-the exact engine source. Run Cargo from the chosen runner directory so the
+The runner uses the engine, host and runner entry point bundled in `.adv/vendor/`.
+Commit all three crates with the adapter so verification and replay can identify
+the exact sources. Run Cargo from the chosen runner directory so the
 shared `.adv/rust-toolchain.toml` applies, including in historical checkouts. Record
 both the original upstream SHA and the later adapter/harness commit in the report.
 After updating the manifest, run `cargo generate-lockfile`, `cargo fetch --locked`,

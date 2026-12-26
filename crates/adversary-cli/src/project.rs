@@ -3,7 +3,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use adversary_core::{AdapterError, ResolvedConfig, config::valid_identifier, host, load_config};
+use adversary_core::{AdapterError, description::valid_identifier};
+use adversary_host::{self as host, ResolvedConfig, load_config};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AdapterName(String);
@@ -80,7 +81,7 @@ impl RunnerRef {
         let config_path = base.join(path);
         // Keep the spelling users typed in diagnostics, and retain the lookup
         // path so execution can detect a config replaced after discovery.
-        host::canonicalize(&config_path).map_err(|error| {
+        config_path.canonicalize().map_err(|error| {
             AdapterError::new(format!(
                 "cannot locate configuration {}: {error}",
                 path.display()

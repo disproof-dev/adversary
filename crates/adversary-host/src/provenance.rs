@@ -3,15 +3,15 @@
 use std::{collections::BTreeMap, path::Path};
 
 use crate::{AdapterError, Provenance, config::adapter_input_path, host};
-use crate::{canonical::sha256_hex, canonical_json};
+use adversary_core::{canonical::sha256_hex, canonical_json};
 
-/// Compiler used to build adversary-core.
+/// Compiler used to build the host alongside the engine.
 ///
 /// In our Cargo-built runner, the core and runner are built together.
 /// This does not identify external binaries or separately built targets.
 pub const BUILD_RUSTC: &str = env!("ADVERSARY_BUILD_RUSTC");
 
-pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub use adversary_core::ENGINE_VERSION;
 
 impl crate::ResolvedConfig {
     /// Records the source inputs for this configuration, independent of wrapper state.

@@ -5,4 +5,5 @@ pub mod catalog;
 pub mod execute;
 pub mod project;
 pub mod request;
+pub mod runner;
 pub mod scaffold;

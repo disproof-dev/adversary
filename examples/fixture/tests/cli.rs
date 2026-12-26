@@ -6,9 +6,9 @@ use std::{
 
 use serde_json::{Value, json};
 
-use adversary_core::host::TemporaryDirectory;
+use adversary_host::TemporaryDirectory;
 
-#[path = "../../../crates/adversary-core/src/host/test_git.rs"]
+#[path = "../../../crates/adversary-host/src/host/test_git.rs"]
 mod test_git;
 
 struct TestRepository {

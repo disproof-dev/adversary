@@ -3,15 +3,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use adversary_core::{AdapterError, RunnerConfig, config::CONFIG_SCHEMA, host, load_config};
+use adversary_core::AdapterError;
+use adversary_host::{self as host, RunnerConfig, config::CONFIG_SCHEMA, load_config};
 
 use crate::project::{AdapterName, Project};
 
-const VENDOR_DIR: &str = "vendor/adversary-core";
+const VENDOR_DIR: &str = "vendor";
 const MAX_VENDOR_ENTRIES: usize = 4096;
 const DEFAULT_MANIFEST: &str = include_str!("../templates/Cargo.toml");
 const RUNNER_FILES: &[(&str, &[u8])] = &[
-    ("src/main.rs", include_bytes!("../templates/src/main.rs")),
     (
         "src/adapter.rs",
         include_bytes!("../templates/src/adapter.rs"),
@@ -32,8 +32,8 @@ pub fn add_adapter(project: &Project, name: &AdapterName) -> Result<PathBuf, Ada
     let shared = project.root().join(".adv");
     for path in [
         shared.clone(),
-        shared.join("vendor"),
         shared.join(VENDOR_DIR),
+        shared.join("vendor/adversary-core"),
     ] {
         require_shared_path(&path, fs::Metadata::is_dir)?;
     }
@@ -67,6 +67,7 @@ pub fn add_adapter(project: &Project, name: &AdapterName) -> Result<PathBuf, Ada
 
 fn prepare(stage: &Path, shared: &Path, name: &AdapterName) -> Result<(), AdapterError> {
     let mut adapter_inputs = vendor_inputs(shared)?;
+    let (manifest, main) = runner_templates(&adapter_inputs)?;
     adapter_inputs.push("rust-toolchain.toml".into());
     for file in [
         "Cargo.toml",
@@ -88,14 +89,11 @@ fn prepare(stage: &Path, shared: &Path, name: &AdapterName) -> Result<(), Adapte
         artifacts_dir: format!("../../artifacts/{}", name.as_str()).into(),
         target_config: serde_json::json!({}),
     };
-    let manifest = DEFAULT_MANIFEST.replace(
-        r#"path = "vendor/adversary-core""#,
-        r#"path = "../../vendor/adversary-core""#,
-    );
     let config = serde_json::to_vec_pretty(&config)
         .map_err(|error| AdapterError::new(format!("cannot encode runner config: {error}")))?;
     write(stage, "Cargo.toml", manifest.as_bytes())?;
     write(stage, "adv.json", &config)?;
+    write(stage, "src/main.rs", main.as_bytes())?;
     for (path, bytes) in RUNNER_FILES {
         write(stage, path, bytes)?;
     }
@@ -120,7 +118,7 @@ fn prepare(stage: &Path, shared: &Path, name: &AdapterName) -> Result<(), Adapte
 
 fn vendor_inputs(shared: &Path) -> Result<Vec<String>, AdapterError> {
     let vendor = shared.join(VENDOR_DIR);
-    let build_output = vendor.join("target");
+
     let mut directories = vec![vendor.clone()];
     let mut inputs = Vec::new();
     let mut entries_seen = 0;
@@ -136,11 +134,20 @@ fn vendor_inputs(shared: &Path) -> Result<Vec<String>, AdapterError> {
             }
             let entry = entry.map_err(|error| path_error(&directory, error))?;
             let path = entry.path();
+            // Other vendored dependencies belong to their own adapters.
+            if directory == vendor
+                && !matches!(
+                    entry.file_name().to_str(),
+                    Some("adversary-core" | "adversary-host" | "adversary-cli")
+                )
+            {
+                continue;
+            }
             let kind = entry
                 .file_type()
                 .map_err(|error| path_error(&path, error))?;
             if kind.is_dir() {
-                if path != build_output {
+                if directory.parent() != Some(vendor.as_path()) || entry.file_name() != "target" {
                     directories.push(path);
                 }
             } else if kind.is_file() {
@@ -195,4 +202,58 @@ fn lockfile_error(error: impl std::fmt::Display) -> AdapterError {
     AdapterError::new(format!(
         "could not generate Cargo.lock offline: {error}\nFrom the project root, run `cd .adv` and `cargo fetch` to install the pinned toolchain and cache the shared dependencies, then retry."
     ))
+}
+
+fn runner_templates(inputs: &[String]) -> Result<(String, String), AdapterError> {
+    let has = |path: &str| inputs.iter().any(|name| name == path);
+    let main = include_str!("../templates/src/main.rs");
+    let manifest = DEFAULT_MANIFEST.replace(r#"path = "vendor/"#, r#"path = "../../vendor/"#);
+    if has("vendor/adversary-core/src/cli.rs") && !has("vendor/adversary-host/Cargo.toml") {
+        // Older projects bundled the runner and host inside adversary-core.
+        let legacy = manifest
+            .lines()
+            .filter(|line| !line.starts_with("adversary-cli ="))
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Ok((
+            legacy,
+            main.replace("adversary_cli::runner", "adversary_core::cli"),
+        ));
+    }
+    for required in [
+        "vendor/adversary-host/Cargo.toml",
+        "vendor/adversary-host/src/lib.rs",
+        "vendor/adversary-host/build.rs",
+        "vendor/adversary-cli/src/lib.rs",
+        "vendor/adversary-cli/Cargo.toml",
+        "vendor/adversary-cli/src/runner.rs",
+    ] {
+        if !has(required) {
+            return Err(AdapterError::new(format!(
+                "shared Adversary setup is missing {required}"
+            )));
+        }
+    }
+    Ok((manifest, main.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_projects_use_their_bundled_runner_entry_point() {
+        let inputs = vec!["vendor/adversary-core/src/cli.rs".to_owned()];
+        let (manifest, main) = runner_templates(&inputs).unwrap();
+        assert!(manifest.contains("../../vendor/adversary-core"));
+        assert!(!manifest.contains("adversary-cli"));
+        assert!(main.contains("adversary_core::cli::run"));
+    }
+
+    #[test]
+    fn incomplete_split_layout_is_not_accepted_as_a_legacy_project() {
+        let inputs = vec!["vendor/adversary-core/src/lib.rs".to_owned()];
+        let error = runner_templates(&inputs).unwrap_err();
+        assert!(error.message.contains("vendor/adversary-host/Cargo.toml"));
+    }
 }

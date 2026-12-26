@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 
-use adversary_core::{Failure, Outcome, ReplayMode, load_failure_bundle, replay};
+use adversary_core::{Failure, Outcome, ReplayMode, replay};
 use adversary_fixture::Fixture;
+use adversary_host::load_failure_bundle;
 use serde_json::json;
 
 #[test]

@@ -1,0 +1,26 @@
+[package]
+name = "adversary-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+cli-host = ["dep:serde_path_to_error", "dep:anstream", "dep:atomicwrites", "dep:rustix", "dep:tar"]
+
+[dependencies]
+anstream = { version = "1", optional = true }
+clap = "=4.6.10"
+adversary-core = { path = "../adversary-core", version = "=0.1.0" }
+serde_path_to_error = { version = "0.1", optional = true }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tar = { version = "0.4", default-features = false, optional = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))'.dependencies]
+rustix = { version = "1.1", features = ["fs"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+atomicwrites = { version = "0.4.4", optional = true }
+
+[lints]
+workspace = true

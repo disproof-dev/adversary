@@ -10,8 +10,6 @@ use serde_json::Value;
 
 use crate::{AdapterError, host};
 
-pub use crate::description::valid_identifier;
-
 pub const CONFIG_SCHEMA: u32 = 1;
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 

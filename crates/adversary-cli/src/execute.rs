@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use adversary_core::{AdapterError, Provenance, ResolvedConfig, host, load_config};
+use adversary_core::{AdapterError, Provenance};
+use adversary_host::{self as host, ResolvedConfig, load_config};
 
 use crate::{project::RunnerRef, request::RunRequest};
 
@@ -66,7 +67,9 @@ pub(crate) fn build(
         ));
     }
     let before = source_provenance(&config)?;
-    let manifest = host::canonicalize(&config.runner_manifest)
+    let manifest = config
+        .runner_manifest
+        .canonicalize()
         .map_err(|error| AdapterError::new(format!("cannot locate runner manifest: {error}")))?;
     let build = host::build_runner(&manifest, timeouts.build)?;
     let mut diagnostics = build.stderr;
@@ -144,7 +147,7 @@ pub(crate) fn run_built(
 fn source_provenance(config: &ResolvedConfig) -> Result<adversary_core::Provenance, AdapterError> {
     let inputs: Vec<&str> = config.adapter_inputs.iter().map(String::as_str).collect();
 
-    adversary_core::capture_provenance(
+    adversary_host::capture_provenance(
         &config.target_root,
         &config.adapter_root,
         &inputs,
@@ -184,7 +187,8 @@ fn runner_executables(
             continue;
         };
 
-        let message_manifest = host::canonicalize(Path::new(message_manifest))
+        let message_manifest = Path::new(message_manifest)
+            .canonicalize()
             .map_err(|error| AdapterError::new(error.to_string()))?;
 
         if message_manifest != manifest {

@@ -6,9 +6,13 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+adversary-cli = { path = "../../crates/adversary-cli" }
 adversary-core = { path = "../../crates/adversary-core" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+
+[dev-dependencies]
+adversary-host = { path = "../../crates/adversary-host" }
 
 [lints]
 workspace = true

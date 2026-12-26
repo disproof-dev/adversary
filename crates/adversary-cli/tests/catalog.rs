@@ -4,7 +4,7 @@ use adversary_cli::{
     catalog::{CatalogError, PropertyCatalog, load_catalog},
     project::{RunnerRef, RunnerSelection},
 };
-use adversary_core::host::TemporaryDirectory;
+use adversary_host::TemporaryDirectory;
 use serde_json::{Value, json};
 
 struct Fixture {

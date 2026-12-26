@@ -496,7 +496,7 @@ mod tests {
                 .sum::<u64>()
         );
 
-        adversary_core::host::print_stderr(format_args!(
+        adversary_host::print_stderr(format_args!(
             "bug found: seed={}, runs={}, total_steps={}, failing_steps={}\n",
             failure.run_seed,
             campaign.runs_started(),
@@ -983,7 +983,7 @@ mod tests {
     fn bundle_writer_preserves_existing_artifacts() {
         use std::fs;
 
-        use adversary_core::host::TemporaryDirectory;
+        use adversary_host::TemporaryDirectory;
 
         let original = noisy_failure();
 
@@ -1005,7 +1005,7 @@ mod tests {
             "steps_executed": original.actions.len(),
         });
 
-        adversary_core::write_failure_bundle(&directory, &original, &replay.trace, &summary)
+        adversary_host::write_failure_bundle(&directory, &original, &replay.trace, &summary)
             .unwrap();
 
         let failure_path = directory.join("failure.json");
@@ -1041,7 +1041,7 @@ mod tests {
         assert_eq!(saved_summary, summary);
 
         assert!(
-            adversary_core::write_failure_bundle(&directory, &original, &replay.trace, &summary,)
+            adversary_host::write_failure_bundle(&directory, &original, &replay.trace, &summary,)
                 .is_err()
         );
 

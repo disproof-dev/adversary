@@ -87,10 +87,6 @@ pub fn write_json(value: &impl serde::Serialize) -> Result<(), AdapterError> {
     writeln!(&mut output).map_err(|error| AdapterError::new(error.to_string()))
 }
 
-pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
-    path.canonicalize()
-}
-
 pub(crate) fn read_bounded_file(
     path: &Path,
     limit: u64,
